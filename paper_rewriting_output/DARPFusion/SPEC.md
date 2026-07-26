@@ -26,6 +26,29 @@ Every constant below was verified by a referee against Shin et al.,
 | Per LOSO fold | train 450 blocks, test 18 | per-fold BA quantised to 1/18 = 5.56 pp |
 
 Source: <https://doc.ml.tu-berlin.de/simultaneous_EEG_NIRS/>
+Open-access full text: <https://pmc.ncbi.nlm.nih.gov/articles/PMC5810421/>
+
+### Montage — verified verbatim against PMC5810421
+
+> "Thirty EEG active electrodes were placed on a stretchy fabric cap (EASYCAP
+> GmbH) according to the international 10-5 system (Fp1, Fp2, AFF5h, AFF6h,
+> AFz, F1, F2, FC1, FC2, FC5, FC6, Cz, C3, C4, T7, T8, CP1, CP2, CP5, CP6, Pz,
+> P3, P4, P7, P8, POz, O1, O2, TP9 (reference) and TP10 (ground))."
+
+Encoded as `constants.EEG_MONTAGE_10_5`. `AFF5h`/`AFF6h` have no 10-20
+equivalent — a lookup keyed on 10-20 names drops exactly the two frontal
+electrodes nearest the midline theta the paper's argument rests on.
+
+> "Sixteen sources and sixteen detectors were placed at frontal (sixteen
+> channels around AFz, AF3, AF4, AF7 and AF8), motor (four channels each around
+> C3 and C4), parietal (four channels each around P3 and P4), and occipital
+> (four channels around POz) areas. An adjacent source-detector pair configures
+> a NIRS channel; 36 channels were configured." Separation 30 mm, 10.4 Hz.
+
+⚠️ **The paper does not state the two wavelengths.** The code assumes the
+NIRScout default 760/850 nm (`DEFAULT_WAVELENGTHS_NM`). Confirm against the
+header of the real recordings before any run — the extinction coefficients, and
+therefore every HbO/HbR value, depend on it.
 
 ---
 
@@ -187,3 +210,43 @@ before it goes into the paper — §III-E currently marks this as unspecified.)*
 
 ⚠️ `../NexusNet/README.md` describes "Shin hBCI — 29 subjects". That is the
 **Shin 2017** dataset, not the one used here. Do not reuse that loader.
+
+---
+
+## 6. Open judgement calls
+
+Decisions the implementation had to make that the manuscript does not pin down.
+Each is implemented one way, tested, and listed here so it is a decision rather
+than an accident. Items marked **PAPER** need a sentence added to `main.tex`.
+
+### Resolved
+| Was open | Resolution |
+|---|---|
+| 30 EEG electrode labels | Verified verbatim from PMC5810421; now `constants.EEG_MONTAGE_10_5`, full ROI coverage asserted |
+| fNIRS area distribution | Verified: frontal 16 (AFz/AF3/AF4/AF7/AF8), motor 4+4 (C3,C4), parietal 4+4 (P3,P4), occipital 4 (POz) |
+
+### Open — data pipeline
+1. **fNIRS wavelengths** assumed 760/850 nm; not stated in the paper. Blocks nothing until real data arrives, then must be read from the file header.
+2. **"Average power integrated over half-open intervals"** — read as the integral `sum(psd)·df`, not the mean. The two differ by a per-band additive constant after the log, absorbed by z-scoring. **PAPER**: state which.
+3. **Baseline window anchoring** — "final 5 s of the preceding rest period" implemented as ending at *cue* onset, i.e. `[onset−7, onset−2)`. The other reading includes the 2 s instruction. A test pins the current choice. **PAPER**: state which.
+4. **Rejected windows / SCI-failed channels** cannot literally be dropped without breaking the fixed `(20,112)`/`(25,144)` contract. Rejected windows are interpolated from neighbours; failed channels are zero-filled, excluded from the PCA fit, and flagged in a `good` mask. **PAPER**: state this.
+5. **SCI is computed on optical density, before mBLL**, though SPEC §2 lists mBLL first — mBLL collapses the two wavelengths the SCI needs. Order is correct as implemented; SPEC §2 wording is the thing that is loose.
+6. **Spline baseline-shift parameters** are unpublished; 5 s moving-mean cubic spline, 4-MAD trigger, so clean channels pass through untouched.
+7. **T7/T8 assigned to `central_motor`.** They are temporal electrodes, but neither the ROI vocabulary nor the fNIRS montage has temporal coverage. Defensible, but it is a choice.
+
+### Open — model and evaluation
+8. **Shift-permutation control.** A plain relabelling of candidates is a no-op: softmax over a set is permutation-equivariant and the mixture sum permutation-invariant. Implemented as *decoupling* score from sequence — α computed from candidate `k` multiplies sequence `π(k)`. **PAPER**: §V-D currently admits the no-op reading and must be reworded.
+9. **Reverse-delay control** zero-pads on the left; edge replication is the alternative.
+10. **EEGNet adaptation.** Input is window-level band power, not raw samples, so 112 features act as channels and 20 windows as time. At default width it is only 2,418 parameters; the "matched parameter budget" the paper promises needs a widened config that is not yet pre-specified. **PAPER**.
+11. **Shallow baselines mean-pool over time** (112/144 features) rather than flattening (2,240/3,600). Defensible at 450 training blocks, and it makes them slightly *stronger* than a naive flatten.
+12. **`w/o LSRPF`** is a per-timestep linear map of `[e_t; f_t]` then pool, keeping the pooling order so the ablation isolates polynomial structure rather than pooling position.
+13. **`LateFusion` combiner** is fitted on the inner-validation partition when available, else on training (the usual optimistic bias of stacked generalisation).
+14. **`ConcatMLP` matches to 109,127 vs 109,451** (0.30 % under); hidden width 250 is the closest integer.
+15. **`w/o sparsity` drops the R gate logits**, so its count is `full − R`. The §1 budget table holds only for the sparsity-enabled model.
+16. **Early stopping suppressed until τ reaches its floor** (paper §V-E) means no stopping before epoch 100 of 200. Intended, but it sets a floor on the cost of every fold — relevant to the compute estimate.
+17. **`use_deterministic_algorithms(warn_only=True)`** — cuDNN GRU backward has no deterministic kernel. Fully deterministic on CPU; warns rather than fails on GPU. **PAPER**: the reproducibility statement should say this.
+
+### Import convention
+`tests/conftest.py` puts the project root on `sys.path` (`src.darp.…`) while some
+tests add `src` (`darp.…`). Both work, but mixing them in one file would create
+duplicate module objects. Unify on `PYTHONPATH=src` + `darp.…`.

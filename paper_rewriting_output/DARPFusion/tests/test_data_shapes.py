@@ -206,6 +206,90 @@ def test_roi_average_shape_and_zero_fill():
     assert roi_availability(partial).tolist() == [1.0, 0.0, 0.0, 0.0]
 
 
+# --- loader against the documented release format --------------------------
+
+def _write_bbci_fixture(root, n_eeg_channels=EEG_N_ELECTRODES_TOTAL):
+    """Write a minimal file tree in the format documented in shin2018.py (A1-A5)."""
+    from scipy.io import savemat
+
+    from darp.constants import CONDITIONS, CUE_S, N_SESSIONS, REST_S, TASK_S
+
+    eeg_dir = os.path.join(root, "EEG", "subject 01", "with occular artifact")
+    nirs_dir = os.path.join(root, "NIRS", "subject 01")
+    os.makedirs(eeg_dir)
+    os.makedirs(nirs_dir)
+
+    block_s = CUE_S + TASK_S + REST_S
+    order = list(CONDITIONS) * 3
+    onsets = 20.0 + np.arange(len(order)) * block_s
+    duration = float(onsets[-1] + block_s)
+    clab = np.array(list(DEFAULT_EEG_MONTAGE[:n_eeg_channels]), dtype=object)
+
+    y = np.zeros((len(CONDITIONS), len(order)))
+    for j, cond in enumerate(order):
+        y[list(CONDITIONS).index(cond), j] = 1.0
+
+    cnt = [{"x": np.zeros((int(duration * 1000.0), n_eeg_channels)),
+            "clab": clab, "fs": 1000.0} for _ in range(N_SESSIONS)]
+    mrk = [{"time": onsets * 1000.0, "y": y,
+            "className": np.array(list(CONDITIONS), dtype=object)}
+           for _ in range(N_SESSIONS)]
+    n_nirs = int(duration * FNIRS_SFREQ_RAW)
+    nirs = [{"wl1": np.ones((n_nirs, FNIRS_N_CHANNELS)),
+             "wl2": np.ones((n_nirs, FNIRS_N_CHANNELS)),
+             "fs": FNIRS_SFREQ_RAW,
+             "clab": np.array([f"ch{i}" for i in range(FNIRS_N_CHANNELS)], dtype=object)}
+            for _ in range(N_SESSIONS)]
+
+    savemat(os.path.join(eeg_dir, "cnt_nback.mat"), {"cnt_nback": cnt})
+    savemat(os.path.join(eeg_dir, "mrk_nback.mat"), {"mrk_nback": mrk})
+    savemat(os.path.join(nirs_dir, "cnt_nback.mat"), {"cnt_nback": nirs})
+    return onsets
+
+
+def test_loader_reads_the_documented_release_format(tmp_path):
+    from darp.constants import CUE_S
+    from darp.data.shin2018 import load_recording
+
+    onsets = _write_bbci_fixture(str(tmp_path))
+    rec = load_recording(str(tmp_path), subject=1, session=0, age_years=26.1)
+
+    assert rec.eeg.shape[0] == EEG_N_ELECTRODES_TOTAL
+    assert rec.eeg_sfreq == 1000.0
+    assert rec.fnirs.shape[0] == FNIRS_N_CHANNELS and rec.fnirs.shape[1] == 2
+    assert rec.fnirs_sfreq == FNIRS_SFREQ_RAW
+    assert not rec.fnirs_is_concentration
+    assert len(rec.events) == 9
+    assert np.allclose([e.cue_onset_s for e in rec.events], onsets)
+    assert rec.events[0].task_onset_s == rec.events[0].cue_onset_s + CUE_S
+    assert rec.events[0].end_s - rec.events[0].cue_onset_s == 62.0
+
+
+def test_loader_rejects_a_recording_with_the_wrong_channel_count(tmp_path):
+    from darp.data.shin2018 import load_recording
+
+    _write_bbci_fixture(str(tmp_path), n_eeg_channels=EEG_N_CHANNELS)
+    with pytest.raises(AssertionError, match="assumption A4"):
+        load_recording(str(tmp_path), subject=1, session=0, age_years=26.1)
+
+
+def test_loader_points_at_the_synthetic_fixture_when_data_is_missing(tmp_path):
+    from darp.data.shin2018 import load_recording
+
+    with pytest.raises(FileNotFoundError, match="download_shin2018.md"):
+        load_recording(str(tmp_path), subject=1, session=0, age_years=26.1)
+
+
+def test_segment_blocks_requires_a_preceding_rest_period():
+    from darp.data.shin2018 import BlockEvent, segment_blocks
+
+    rec = make_synthetic_recording(blocks_per_condition=1, seed=2)
+    rec.events = [BlockEvent("0-back", 0.0, 0)] + list(rec.events)
+    kept = segment_blocks(rec)
+    assert all(b.cue_onset_s >= 5.0 for b in kept)
+    assert len(kept) == 2
+
+
 # --- feature layout --------------------------------------------------------
 
 def test_feature_layout_is_reshapeable(tensors):

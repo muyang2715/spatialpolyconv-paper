@@ -22,11 +22,11 @@ The single end-to-end entry point is :func:`recording_to_tensors`.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
-from ..constants import CONDITIONS, PRIMARY_TASK, SHAPE_X_E, SHAPE_X_F
+from ..constants import PRIMARY_TASK, SHAPE_X_E, SHAPE_X_F
 from . import eeg, fnirs, roi, shin2018, synthetic, windows
 from .shin2018 import BlockEvent, Recording, block_labels, segment_blocks
 from .windows import assert_shape_contract, eeg_block_features, fnirs_block_features

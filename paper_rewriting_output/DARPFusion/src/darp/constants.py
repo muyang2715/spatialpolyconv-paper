@@ -33,6 +33,23 @@ EEG_REFERENCE = "TP9"
 EEG_GROUND = "TP10"
 EEG_N_CHANNELS = 28
 
+# Verified verbatim against the open-access text (PMC5810421): "Thirty EEG
+# active electrodes were placed on a stretchy fabric cap (EASYCAP) according to
+# the international 10-5 system (Fp1, Fp2, AFF5h, ... TP9 (reference) and TP10
+# (ground))". AFF5h and AFF6h are 10-5 labels with no 10-20 equivalent, so a
+# lookup keyed on 10-20 names would silently drop the two frontal electrodes
+# closest to the midline theta the paper's argument rests on.
+EEG_MONTAGE_10_5 = (
+    "Fp1", "Fp2", "AFF5h", "AFF6h", "AFz", "F1", "F2", "FC1", "FC2", "FC5",
+    "FC6", "Cz", "C3", "C4", "T7", "T8", "CP1", "CP2", "CP5", "CP6", "Pz",
+    "P3", "P4", "P7", "P8", "POz", "O1", "O2", EEG_REFERENCE, EEG_GROUND,
+)
+EEG_SIGNAL_CHANNELS = tuple(
+    ch for ch in EEG_MONTAGE_10_5 if ch not in (EEG_REFERENCE, EEG_GROUND)
+)
+assert len(EEG_MONTAGE_10_5) == EEG_N_ELECTRODES_TOTAL
+assert len(EEG_SIGNAL_CHANNELS) == EEG_N_CHANNELS
+
 # fNIRS: 16 sources + 16 detectors -> 36 channels at 10.4 Hz, 30 mm separation.
 # 10.4 Hz is correct; 12.5 Hz belongs to the different Shin 2017 dataset.
 FNIRS_SFREQ_RAW = 10.4

@@ -99,32 +99,49 @@ def test_alignment_cancels_under_pool_first_but_not_per_timestep() -> None:
         "the full model is blind to a temporal shift of fNIRS"
     )
 
-    # (b) the exact cancellation, on aligned sequences we control completely.
-    e = torch.randn(BATCH, T_E, D_MODEL)
-    f = torch.randn(BATCH, T_E, D_MODEL)
-    f_rolled = torch.roll(f, shifts=3, dims=1)
-    assert torch.allclose(f.mean(dim=1), f_rolled.mean(dim=1), atol=1e-6), (
+    # (b) the exact cancellation, at model level, on hidden sequences we control
+    #     completely. A circular roll leaves the temporal mean bit-for-bit equal
+    #     and changes only which e_t each f_t is paired with.
+    step_model = DARPFusion(DARPConfig(rank=8, use_daa=False)).eval()
+    pool_model = DARPFusion(DARPConfig(rank=8, use_daa=False, pool_first=True)).eval()
+    pool_model.load_state_dict(step_model.state_dict())
+
+    e_h, f_h = _hidden()
+    f_rolled = f_h.clone()
+    f_rolled[:, :T_E] = torch.roll(f_h[:, :T_E], shifts=3, dims=1)
+    assert torch.allclose(f_h[:, :T_E].mean(dim=1), f_rolled[:, :T_E].mean(dim=1), atol=1e-6), (
         "the construction is only meaningful if the two inputs share a temporal mean"
     )
 
-    per_step = LSRPF(D_MODEL, rank=8).eval()
-    pool_first = PoolFirstLSRPF(D_MODEL, rank=8).eval()
-    pool_first.load_state_dict(per_step.state_dict())
-
     with torch.no_grad():
-        h_step_a, _ = per_step(e, f, tau=0.1)
-        h_step_b, _ = per_step(e, f_rolled, tau=0.1)
-        h_pool_a, _ = pool_first(e, f, tau=0.1)
-        h_pool_b, _ = pool_first(e, f_rolled, tau=0.1)
+        step_a, _ = step_model.forward_from_hidden(e_h, f_h, tau=0.1)
+        step_b, _ = step_model.forward_from_hidden(e_h, f_rolled, tau=0.1)
+        pool_a, _ = pool_model.forward_from_hidden(e_h, f_h, tau=0.1)
+        pool_b, _ = pool_model.forward_from_hidden(e_h, f_rolled, tau=0.1)
 
-    assert torch.allclose(h_pool_a, h_pool_b, atol=1e-6), (
+    assert torch.allclose(pool_a, pool_b, atol=1e-6), (
         "pool-first fusion should be exactly blind to the re-pairing; if this "
         "fails the demonstration itself is broken"
     )
-    assert not torch.allclose(h_step_a, h_step_b, atol=1e-4), (
-        "per-timestep fusion has become insensitive to temporal alignment -- "
-        "the pooling has been moved back in front of the product"
+    assert not torch.allclose(step_a, step_b, atol=1e-4), (
+        "the assembled model has become insensitive to temporal alignment -- "
+        "the pooling has been moved back in front of the cross-modal product"
     )
+
+    # The same statement on the fusion layer alone, so a regression is localised.
+    e_t = torch.randn(BATCH, T_E, D_MODEL)
+    f_t = torch.randn(BATCH, T_E, D_MODEL)
+    f_t_rolled = torch.roll(f_t, shifts=3, dims=1)
+    per_step = LSRPF(D_MODEL, rank=8).eval()
+    pool_first = PoolFirstLSRPF(D_MODEL, rank=8).eval()
+    pool_first.load_state_dict(per_step.state_dict())
+    with torch.no_grad():
+        assert not torch.allclose(
+            per_step(e_t, f_t, 0.1)[0], per_step(e_t, f_t_rolled, 0.1)[0], atol=1e-4
+        )
+        assert torch.allclose(
+            pool_first(e_t, f_t, 0.1)[0], pool_first(e_t, f_t_rolled, 0.1)[0], atol=1e-6
+        )
 
     # (c) the identity the referees derived, stated on the DAA output itself.
     daa = DelayAwareAlignment(D_MODEL, DELAY_SHIFTS, T_E).eval()

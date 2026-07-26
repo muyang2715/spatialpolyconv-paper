@@ -35,6 +35,7 @@ import numpy as np
 
 from ..constants import (
     CUE_S,
+    EEG_MONTAGE_10_5,
     EEG_N_ELECTRODES_TOTAL,
     EEG_SFREQ_RAW,
     FNIRS_COVERAGE,
@@ -55,29 +56,20 @@ __all__ = [
     "make_synthetic_fnirs_intensity",
 ]
 
-#: ASSUMPTION, used only by the fixtures: a 30-label 10-5 montage of the family
-#: Shin et al. used, with TP9 as reference and TP10 as ground. The **verified**
-#: facts are the count (30, of which 28 carry signal) and the two special
-#: electrodes; the individual labels below have not been confirmed against the
-#: released ``cnt.clab`` and a human should check them. Nothing in the pipeline
-#: hardcodes this list -- :func:`darp.data.shin2018.load_recording` reads the
-#: labels from the file -- so a mismatch affects the fixtures only.
-DEFAULT_EEG_MONTAGE: Tuple[str, ...] = (
-    "Fp1", "Fp2", "AFF5h", "AFF6h", "AFF1h", "AFF2h", "AFz",
-    "F1", "F2",
-    "FC5", "FC6", "FC1", "FC2",
-    "T7", "T8", "Cz", "C3", "C4",
-    "CP5", "CP6", "CP1", "CP2",
-    "P3", "P4", "Pz", "POz", "O1", "O2",
-    "TP9", "TP10",
-)
+#: The montage Shin et al. actually used, quoted verbatim from the open-access
+#: text (PMC5810421) and held in :data:`darp.constants.EEG_MONTAGE_10_5`. The
+#: fixtures re-export it so that synthetic recordings carry the same labels the
+#: loader will see. ``load_recording`` still reads labels from ``cnt.clab``
+#: rather than assuming this list, so a mismatch surfaces as a load-time error
+#: instead of silently mislabelled channels.
+DEFAULT_EEG_MONTAGE: Tuple[str, ...] = EEG_MONTAGE_10_5
 if len(DEFAULT_EEG_MONTAGE) != EEG_N_ELECTRODES_TOTAL:
     raise AssertionError(
         f"DEFAULT_EEG_MONTAGE has {len(DEFAULT_EEG_MONTAGE)} labels, expected "
         f"{EEG_N_ELECTRODES_TOTAL} including TP9 and TP10"
     )
 
-_FRONTAL_EEG = {"Fp1", "Fp2", "AFF5h", "AFF6h", "AFF1h", "AFF2h", "AFz", "F1", "F2"}
+_FRONTAL_EEG = {"Fp1", "Fp2", "AFF5h", "AFF6h", "AFz", "F1", "F2"}
 _POSTERIOR_EEG = {"P3", "P4", "Pz", "POz", "O1", "O2", "CP1", "CP2", "CP5", "CP6"}
 
 #: Relative theta gain per condition; monotone in load, matching the behavioural
