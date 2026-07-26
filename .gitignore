@@ -28,3 +28,6 @@ missfont.log
 .vscode/
 .claude/
 .paper-review/
+
+# Superseded draft figure (replaced by Fig6_trilinear_paired_ablation; kept locally only)
+Fig2_trilinear_ablation_first_dataset.*
