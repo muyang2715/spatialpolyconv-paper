@@ -1,0 +1,328 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[UTF8]{ctex}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{float}
+\usepackage{cite}
+\geometry{margin=1.8cm,columnsep=0.6cm}
+\linespread{0.98}
+
+\begin{document}
+
+\title{\LARGE\bfseries 解决遥感小样本与可解释性难题：一种空间保持型多项式卷积网络}
+\author{}
+\date{}
+\maketitle
+
+\twocolumn[
+\begin{abstract}
+准确的积雪覆盖制图是气候分析、水资源管理和灾害预警中的基础任务。多光谱遥感影像能够提供大范围连续观测，但像素级积雪分割仍受到标注样本有限、积雪与云冰阴影及高反射地物相互混淆、模型决策缺乏结构解释等因素制约。本文提出空间保持型多项式卷积网络 SpatialPolyConv，用于小样本多光谱积雪覆盖分割。该方法在重叠局部窗口内构造阶次化多项式交互，并将局部输出恢复为二维特征图，从而在保持空间对应关系的同时显式建模一阶光谱证据、二阶光谱–空间共现关系和低秩高阶耦合。原始小样本同域数据集实验表明，SpatialPolyConv 取得  的 F1，优于所比较的 CNN、Transformer 与遥感分割基线。在公开 SnowCoverage 跨场景协议下，SpatialPolyConv 获得  的 F1 和  的召回率，显示出较强的积雪正类保持能力。消融与推理分析表明，性能收益主要来自局部阶次化多项式结构；周期性 SVD 更适合解释为低秩权重投影，而非改变推理结构的压缩机制。上述结果说明，SpatialPolyConv 为小样本积雪覆盖分割提供了一种局部、阶次可分析且空间对齐的建模方式。
+\end{abstract}
+\noindent\textbf{关键词：} SpatialPolyConv；多项式网络；遥感；积雪覆盖分割；小样本学习；结构可解释性
+]
+
+\section{引言}
+
+积雪覆盖制图直接服务于气候变化研究、水资源管理和山区灾害预警。积雪在高山和极地环境中承担淡水储备功能，其空间分布影响径流过程、农业规划和洪水风险评估。地面观测具有较高精度，但站点稀疏、覆盖有限，难以支撑大范围连续监测。遥感影像因此成为积雪覆盖提取的重要数据来源 (Wang and others 2022; Yu and others 2024; Belyakov and others 2024)。困难在于，积雪、云、冰、阴影和高反射地物在多光谱与 RGB 表观上常存在重叠，模型不仅需要识别局部光谱差异，还需要利用邻域结构判断像素语义。
+
+深度分割模型已经显著推动了遥感图像解译。FCN、U-Net 和 DeepLab 系列依靠局部连接、跳跃连接和多尺度上下文聚合，在多类密集预测任务中形成了成熟基线 (Long, Shelhamer, and Darrell 2015; Ronneberger, Fischer, and Brox 2015; Chen et al. 2018)；SegFormer、Swin Transformer 等结构进一步引入层次化表示和全局上下文建模 (Xie et al. 2021; Liu et al. 2021)。遥感语义分割综述也表明，CNN、Transformer、注意力和多尺度结构已经成为主流技术路线 (Lv and others 2023; Huang and others 2024; Li and others 2024)。对于积雪分割，这些方法能够学习边界、纹理和场景上下文，但其非线性关系多由深层堆叠隐式形成，模型很难直接说明某一判断来自单波段证据、局部共现关系，还是更高阶的光谱–空间耦合。
+
+小样本条件进一步放大了这一问题。遥感积雪标注成本较高，不同区域、季节和成像条件又会改变样本分布，参数较多的模型容易记住训练场景中的偶然模式。后验可视化方法可以显示模型关注区域，却难以从结构上区分不同阶次特征交互的作用。因此，积雪分割需要一种既保持空间对应关系、又能在有限样本下表达局部非线性组合的模型结构。
+
+多项式特征为这一目标提供了自然的表达形式。多项式项能够显式表示变量之间的一阶、二阶及更高阶关系，使非线性建模不完全依赖网络深度。对于积雪像素判别，单一波段通常不足以稳定区分雪、云、冰和裸地；可见光、近红外、短波红外及邻域纹理之间的组合信息往往更加关键。按阶次组织这些组合，有助于把模型能力与可分析的特征交互联系起来。
+
+传统多项式网络并不能直接用于密集遥感分割。若将整幅影像展平成一维向量后展开，多项式项会破坏像素邻接关系，也难以生成与输入对齐的分割图。同时，朴素高阶展开会迅速增加特征维度和计算开销。更合适的方案是在局部空间窗口内进行受控展开，使多项式建模像卷积一样保持空间局部性，同时保留阶次化表达。
+
+基于上述观察，本文提出空间保持型多项式卷积网络 SpatialPolyConv。模型利用 unfold 操作提取重叠局部窗口，在每个窗口中构造多项式特征，并将所有位置的输出重新组织为二维特征图。其层次化结构从一阶局部证据出发，进一步建模二阶共现关系和低秩高阶耦合；残差连接、批归一化、通道重标定和周期性低秩权重投影用于稳定小样本训练。这样，模型在形式上保留了卷积式空间对齐，又引入了按阶次组织的特征交互。
+
+本文的主要贡献包括：
+
+提出一种面向多光谱积雪覆盖分割的空间保持型局部多项式卷积网络，在局部窗口内显式构造阶次化特征交互，并保持像素级空间对应。
+
+设计由一阶局部证据、显式二阶交互和低秩高阶耦合组成的层次化特征提取框架，为小样本积雪分割提供可分析的结构化归纳偏置。
+
+在原始小样本同域数据集和公开 SnowCoverage 跨场景协议下评估模型表现，并通过消融实验分析多项式阶次、残差连接、SE 模块和周期性 SVD 的作用。
+
+补充推理基准以区分模型表达能力与实际计算代价，明确当前 V1 模型的优势主要来自局部阶次化表示。
+
+\section{相关工作}
+
+\subsection{遥感语义分割}
+
+遥感语义分割从早期手工特征与浅层分类器逐步发展到端到端深度密集预测。FCN 将分类网络改造为全卷积预测结构，U-Net 通过编码器–解码器和跳跃连接改善定位，DeepLabv3+ 则结合空洞卷积、多尺度上下文和解码器细化 (Long, Shelhamer, and Darrell 2015; Ronneberger, Fischer, and Brox 2015; Chen et al. 2018)。近年来，Transformer 结构通过层次化表征和窗口注意力进一步拓展了遥感分割模型的上下文建模能力 (Xie et al. 2021; Liu et al. 2021)。这些方法构成了积雪覆盖分割的重要比较背景。
+
+现有遥感分割综述显示，数据规模、场景差异、评价协议和模型复杂度共同影响最终性能 (Lv and others 2023; Huang and others 2024; Li and others 2024)。在小样本条件下，仅依靠更深或更大的模型并不一定带来稳定泛化。本文关注的不是替代所有已有结构，而是在保留空间几何的同时显式组织局部光谱–空间交互，为有限标注场景提供另一种结构化归纳偏置。
+
+\subsection{积雪覆盖制图与雪云混淆}
+
+积雪覆盖制图在 Sentinel-2、Landsat、FY 系列和其他传感器影像上均有广泛研究。SnowCoverage 数据集从 Sentinel-2 多光谱影像中构建雪、云和背景标签，为机器学习方法评估提供了公开基础 (Wang and others 2022)。后续工作进一步探索 CNN-Transformer 混合结构、边界细节感知、超分辨率与多源传感器场景 (Ma and others 2023; Yu and others 2024; Kan and others 2023; Belyakov and others 2024)。
+
+雪云混淆是该任务的核心困难之一。积雪和云在可见光波段上都可能表现为高亮区域，而短波红外、近红外和局部纹理对区分二者具有重要作用 (Ma and others 2023; Belyakov and others 2024)。因此，积雪分割模型需要同时利用光谱和空间上下文。SpatialPolyConv 的局部多项式交互正是围绕这一需求展开：一阶项保留基础光谱证据，二阶项建模局部共现关系，低秩高阶项提供更复杂耦合的表达空间。
+
+\subsection{结构化特征交互与通道重标定}
+
+多项式特征和高阶交互长期用于表达变量之间的非线性关系。对于图像分割任务，关键问题不是能否构造高阶项，而是如何在不破坏空间几何的前提下控制展开维度。SpatialPolyConv 将交互限制在局部窗口内，并在每个空间位置恢复二维布局，使多项式表示能够服务于像素级预测。
+
+此外，本文在多项式块中使用通道重标定和残差连接。SE 模块通过全局描述子学习通道权重，可用于增强重要通道并抑制冗余响应 (Hu, Shen, and Sun 2018)。在 SpatialPolyConv 中，SE 与残差连接不是独立的新贡献，而是稳定高维多项式表示训练的辅助组件。
+
+\section{方法}
+
+\subsection{问题定义与总体思路}
+
+给定遥感影像块 ，积雪覆盖分割目标是预测像素级二值标签 ，其中  表示积雪， 表示非积雪。模型输出每个像素属于积雪的概率 。本文关注的核心场景是小样本多光谱积雪分割：训练样本有限，积雪、云、冰、阴影和高反射地物之间又存在显著光谱混淆。因此，模型不仅需要利用单波段强度，还需要建模局部邻域内不同波段、不同像素位置之间的非线性交互。
+
+传统卷积神经网络通过线性卷积核和逐点非线性激活逐层堆叠来增强表达能力。该范式在大规模视觉任务中非常有效，但在小样本遥感任务中存在两个压力：一方面，复杂光谱–空间关系往往需要较深网络才能隐式近似；另一方面，深层模型的参数量和训练自由度会增加过拟合风险。SpatialPolyConv 的出发点是重构特征提取单元本身：在保持卷积式局部感受野和空间对齐的同时，引入显式的阶次化多项式特征交互，使模型在较浅层次中直接表达一阶光谱证据、二阶共现关系和低秩高阶耦合。
+
+SpatialPolyConv 的整体流程包括四个步骤。首先，模型对输入特征图执行局部窗口展开，将每个空间位置附近的  邻域转换为局部向量。其次，在该局部向量内部构造按阶次组织的多项式特征，而不是对整幅图像进行全局展开。再次，经过可学习投影、批归一化、通道重标定和残差连接后，将每个位置的局部输出重新排列为二维特征图。最后，轻量级分割头将深层特征上采样回原始空间尺度，得到像素级积雪概率图。这样的设计继承了卷积的空间局部性，同时把非线性关系建模从纯粹隐式堆叠推进到结构可分析的局部多项式交互。
+
+\subsection{空间保持型局部多项式操作}
+
+将多项式运算直接应用于二维影像的主要困难是组合爆炸与空间结构破坏。如果把整幅影像展平成一维向量后进行高阶展开，输入维度将随  增长，高阶项数量迅速膨胀；同时，展平操作会抹去像素邻接关系，使模型难以保留边界、纹理和局部形状等密集预测所需信息。对于遥感积雪分割而言，这两点都不可忽视：雪云混淆往往发生在局部区域，模型需要比较中心像素与邻域纹理、可见光与短波红外响应之间的组合关系，而不是丢弃空间布局后做全局向量分类。
+
+为此，SpatialPolyConv 将多项式展开限制在局部滑动窗口内部。对于第  层输入特征图 ，模型在每个空间位置  提取  邻域，并向量化为
+
+其中  表示以  为中心的局部窗口。实际实现中，该步骤可由 unfold 操作完成，其作用类似于在图像上滑动一个局部探头：每个窗口被拉平成向量，但窗口之间的位置索引仍被保留。因此，多项式运算发生在局部邻域内部，而所有窗口输出仍可按原始空间位置恢复为二维布局。
+
+在得到局部向量后，多项式映射  对窗口内特征进行阶次化变换：
+
+与普通卷积仅学习局部线性投影不同， 可以显式包含一阶、二阶或低秩高阶项，从而直接表示通道之间、邻域位置之间以及光谱–空间之间的交互。所有位置的  被重新排列为特征图 ，使后续分割头仍能输出与输入像素对齐的预测结果。
+
+该设计保留了导师原稿中“空间保持型多项式运算”的核心思想，但对其边界作了更精确的限定。本文不将 SpatialPolyConv 表述为对整幅影像的完整高阶展开，而是将其定义为局部窗口内的受控多项式交互。这样既保留了多项式表达的非线性优势，又避免全局展开带来的维度失控和空间结构丢失。
+
+\subsection{层次化 SpatialPolyConv V1 架构}
+
+SpatialPolyConv V1 由三个渐进式多项式块和一个轻量级分割头组成。三个块按照由浅入深的顺序组织特征阶次：第一块提取一阶局部证据，第二块显式建模二阶共现关系，第三块引入低秩高阶耦合。该结构对应导师原稿中“从线性特征到高阶语义信息的完整特征谱系”的总体设想，但本文将第三阶段更审慎地写作低秩高阶近似，而不声称枚举所有三阶单项式。
+
+第一块执行一阶多项式特征提取。给定局部窗口向量 ，其基本形式为
+
+该阶段主要保留原始局部光谱、颜色、亮度和边缘纹理证据，相当于为后续交互建立稳定的低阶表示。对于积雪分割，一阶响应可以捕捉可见光高反射、近红外和短波红外差异等基础线索；这些线索本身并不总能区分积雪与云或冰，但它们是构造更高阶组合的必要基础。
+
+第二块显式构造二阶交互。若 ，二阶项可表示为  的组合：
+
+这些项用于刻画波段之间和邻域位置之间的共现模式。例如，可见光高亮与短波红外吸收的组合、中心像素响应与周围纹理平滑性的组合，都可能比单一通道更稳定地区分积雪与云、冰或高反射裸地。二阶块的价值不只是增加参数量，而是显式提供可分析的成对关系，使模型能够在有限样本下利用更贴近物理判别过程的局部组合信息。
+
+第三块进一步引入低秩高阶交互，用于近似更复杂的局部耦合关系。其形式可以写为
+
+其中  为低秩因子数， 为可学习向量。该表达保留了高阶关系建模能力，但不需要显式列出所有可能三元组合。对于复杂地形中的积雪区域，高阶分支可用于表达“光谱响应、局部纹理、空间邻接模式”之间的联合关系，从而补充一阶和二阶分支难以覆盖的判别信息。
+
+每个多项式块之后均接入批归一化、非线性激活、SE 通道重标定和残差连接。批归一化用于稳定高维多项式特征的数值分布；SE 模块通过通道权重学习突出更有判别力的响应 (Hu, Shen, and Sun 2018)；残差连接则为梯度和低阶信息提供直接通路，降低高阶映射训练中的不稳定风险。最后，分割头使用  卷积将深层特征映射到类别通道，并通过上采样恢复至输入分辨率，输出每个像素属于积雪或非积雪的概率。
+
+\subsection{面向遥感积雪分割的任务适配}
+
+SpatialPolyConv 被设计为通用的空间保持型多项式块，但在遥感积雪分割中需要特别关注输入配置、波段含义和小样本泛化。原始小样本实验使用与对应实验记录一致的最终多光谱输入配置；SnowCoverage 公开验证则使用 Sentinel-2 的 B02、B03、B04、B08、B11 和 B12 六个波段，并构建  patch 输入。为避免不同数据集口径混淆，本文不把两个数据源的通道设置合并描述，而是在实验设置中分别报告。
+
+导师原稿中提出的物理知识驱动特征增强思路仍然具有解释价值。归一化差异雪指数、扩展雪指数、水体指数、纹理特征和色彩空间转换等特征，都可用于突出雪与云、水体、阴影及裸地之间的差异。但在当前论文主线中，这些增强特征不作为最终主实验的核心贡献来展开。原因在于，小样本场景下过多人工扩展通道可能增加输入维度和过拟合风险；更稳妥的写法是将其作为任务适配与未来扩展方向，而把当前主贡献集中在模型结构本身，即局部窗口内的阶次化多项式交互。
+
+从遥感语义看，SpatialPolyConv 的优势在于把局部物理线索转化为可学习的结构化组合。积雪像素并不是由单一波段阈值决定，而是由多波段响应、邻域连续性、边界纹理以及场景背景共同塑造。局部一阶项提供基础波段证据，二阶项表达波段–空间共现，高阶低秩项进一步捕捉复杂耦合。这样的结构与积雪分割中“局部区域判别”的实际需求相吻合，也解释了其在原始小样本数据集上表现稳定的原因。
+
+\subsection{训练策略与低秩约束}
+
+训练目标采用像素级二分类交叉熵或带权交叉熵：
+
+其中  为训练像素集合， 和  分别表示像素  的真实标签和预测概率。当积雪与非积雪像素比例不均衡时，可以对正负类引入不同权重，以降低模型偏向多数类的风险。优化过程使用 AdamW、学习率调度、梯度裁剪和基于验证 F1 的早停策略，以提高小样本训练的稳定性。
+
+周期性低秩权重投影用于约束多项式投影矩阵。给定投影权重 ，训练过程中周期性执行截断奇异值分解：
+
+其中保留的秩  由能量阈值或实现设置决定。该操作可能抑制权重冗余，并在训练过程中起到正则化作用。然而，它不会改变当前 V1 推理阶段实际执行的前向计算图，也不会自动带来参数量或延迟的结构性下降。因此，本文将 SVD 写作低秩权重投影或训练约束，而不把它包装成结构化剪枝、模型压缩或推理加速机制。
+
+\subsection{模型复杂度与边界说明}
+
+SpatialPolyConv 的计算成本主要来自局部窗口展开和二阶/高阶交互映射。与普通卷积相比，它用更强的局部非线性表达换取了更高的单层计算负担；与全局多项式展开相比，它又通过局部窗口限制了输入维度，并保留了空间对应关系。因此，当前 V1 的优势不应被表述为无条件的推理效率优势，而应表述为在小样本积雪分割中提供了一种更显式、更可分析的局部非线性建模方式。
+
+这一边界对于论文主张非常重要。导师原稿中关于参数压缩和大幅加速的直觉可以作为后续因子化版本的研究方向，但在当前 V1 证据下，最可信的结论是：模型收益主要来自空间保持的局部多项式交互；低秩约束主要帮助解释训练正则化和权重结构，而不是证明推理阶段已经完成结构压缩。后续若要把效率作为主贡献，需要进一步设计真正改变前向结构的因子化多项式块，并在统一硬件和输入设置下重新报告参数量、显存、吞吐与延迟。
+
+\section{实验}
+
+\subsection{实验设置}
+
+实验部分围绕四个问题展开。第一，SpatialPolyConv 在原始小样本同域数据集上相对于传统深度分割模型和遥感分割模型是否具有优势。第二，这种优势是否来自局部阶次化多项式结构，而不是单纯来自参数规模。第三，在公开 SnowCoverage 跨场景协议下，模型是否仍能保持竞争性和较强的积雪正类保持能力。第四，周期性 SVD 在当前 V1 中到底应解释为效率机制还是训练约束。
+
+原始小样本数据集用于检验局部多项式交互在有限标注、同域场景中的有效性。为保证比较公平，所有列入该实验表的模型均在同一数据设置下训练与评估，并报告 F1、Accuracy、Precision、Recall、参数量和训练时间。该数据集规模较小，因此本文将其作为“小样本同域有效性”的主要证据，而不把它与公开跨场景数据集混合排名。SnowCoverage 公开验证则使用 Sentinel-2 的 B02、B03、B04、B08、B11 和 B12 六个波段，构建  patch 输入，像元值按固定比例归一化 (Wang and others 2022)。SnowCoverage 采用 scene-disjoint 的嵌套五折评估，完整源场景在外层测试折中被保留，避免同一场景的 patch 同时出现在训练和测试中。
+
+F1 是本文的主要评价指标，因为积雪分割中存在类别比例不均衡，仅报告 Accuracy 可能掩盖漏检或误检。Precision 与 Recall 用于进一步解释模型行为：Precision 反映预测为积雪的像素中有多少是真正积雪，Recall 反映真实积雪像素被保留的比例。对于水资源估计、雪线追踪和灾害预警等应用，漏检积雪可能造成后续判断偏差，因此 Recall 具有独立解释价值。参数量和训练/推理时间用于辅助讨论模型复杂度，但不作为当前 V1 的主要贡献。
+
+\subsection{原始小样本数据集结果}
+
+在原始小样本同域数据集上，SpatialPolyConv 获得当前记录中最高的平均 F1。该数据集的主要作用是验证：当标注样本有限、场景相对集中时，显式局部多项式交互是否比单纯堆叠卷积、编码器–解码器或 Transformer 模块更适合表达积雪覆盖的光谱–空间关系。
+
+原始小样本数据集对比结果。
+
+表 1 显示，SpatialPolyConv 在该设置下取得  的 F1、0.9807 的 Accuracy、0.9802 的 Precision 和 0.9630 的 Recall，整体优于所列传统分割模型、Transformer 分割模型和遥感分割模型。更重要的是，其 F1 标准差为 0.0061，是表中最小值，说明模型在不同折次上的波动较低。这一点与小样本任务尤其相关：在训练样本有限时，平均性能和稳定性同样重要，只有均值高但方差大的模型仍可能对具体训练划分敏感。
+
+与传统分割基线相比，SpatialPolyConv 的优势主要体现在非线性局部交互建模。FCN-8s 结构最简单，F1 为 ，其全卷积结构能够完成端到端密集预测，但对于多光谱积雪分割中复杂的波段组合和局部共现关系表达不足。U-Net 通过编码器–解码器和跳跃连接改善了多尺度定位，取得  的 F1；DeepLabV3+ 通过空洞卷积和多尺度上下文聚合获得较高 Recall，但 F1 仍为 。这些结果说明，扩大感受野或增强解码结构可以改善空间细节，但并不等价于显式建模局部波段之间的高阶关系。
+
+SegFormer-B0 是传统与 Transformer 类基线中表现较强的模型，F1 达到 。其层次化 Transformer 编码器能够建模较大范围上下文，但仍低于 SpatialPolyConv 约 2.07 个百分点。该差距说明，在 107 样本级别的小样本场景中，全局注意力或位置编码并不必然优于结构化局部交互。SpatialPolyConv 不依赖大规模数据学习全局上下文，而是把局部多项式组合作为归纳偏置写入模型，这使其在有限样本下更容易学习到稳定的雪–非雪判别关系。
+
+与遥感领域的 SOTA 或专用结构相比，SpatialPolyConv 也保持了较好的精度–复杂度平衡。MAINet 的参数量达到 20.473M，Precision 为 0.9833，但 Recall 仅为 0.9384，说明其预测更保守，容易漏掉部分积雪像素；UCTNet 结合 CNN 与 Transformer 分支，参数量为 14.051M，F1 为 ，标准差较大，提示其在小样本折次间稳定性不足。相比之下，SpatialPolyConv 以 3.056M 参数取得更高 F1 和更低方差，说明单纯扩大模型容量并不能解决小样本遥感分割问题，合适的局部结构先验反而更关键。
+
+从实用角度看，SpatialPolyConv 并不是表中参数量最小的模型，但它提供了更好的准确率–稳定性折中。CSD-HFNet、FCN-8s 和 DeepLabV3+ 的参数量都低于 SpatialPolyConv，但 F1 明显更低；MAINet 和 UCTNet 参数量显著更高，但并未获得更好结果。该现象支持本文的核心判断：在小样本积雪覆盖分割中，模型有效性不应仅由参数量衡量，而应关注参数是否被用于表达任务所需的光谱–空间交互。
+
+\subsection{消融实验}
+
+消融实验用于分析 SpatialPolyConv 中各设计选择的作用。按照实验文档中的思路，消融可分为两类：一类关注多项式阶次配置，检验层次化多项式结构是否必要；另一类关注辅助组件，检验残差连接、SE 模块和周期性 SVD 是否影响训练稳定性和泛化行为。由于主对比与消融来自相邻实验批次，表 2 主要用于解释组件趋势，不用于重新排列表 1 中的主模型结果。
+
+原始小样本数据集消融结果。
+
+表 2 首先说明，层次化多项式阶次是模型有效性的关键来源之一。All-Degree-1 只保留一阶局部证据，参数量降至 0.0286M，并取得较高 Recall，但 F1 降至 。这表明一阶光谱和纹理线索确实有助于保留积雪区域，但缺少二阶和高阶组合后，模型难以稳定处理雪–云、雪–冰和亮地物之间的复杂混淆。All-Degree-2 和 Degree-1+2 的 F1 分别为  和 ，也低于完整结构，说明单纯提高或局部调整阶次并不能替代渐进式特征抽象。
+
+这一结果与实验文档中的判断一致：高阶建模的价值不只是增加特征数量，而在于让中间层逐步提供更丰富的输入表示。如果浅层只输出过于简单的线性特征，深层高阶模块可能会在质量不足的中间表示上过拟合；如果所有层都使用同一阶次，模型又缺少从基础证据到复杂交互的层级过渡。SpatialPolyConv 的设计意图正是在浅层保留稳定局部证据，在中层建立成对共现关系，在深层近似更复杂耦合，使不同阶次承担不同语义角色。
+
+残差连接对训练稳定性影响明显。No-Residual 的 F1 降至 ，Recall 也下降到 0.9059，说明缺少直接信息通路时，高维多项式映射更容易造成有效信号衰减。对于小样本训练，残差连接不仅帮助梯度传播，也保留了低阶局部证据，使模型在学习复杂交互时不至于丢失基础光谱响应。该结果支持在每个多项式块中保留残差路径的必要性。
+
+SE 模块和周期性 SVD 的作用则需要更谨慎解释。No-SE 在该批消融中取得  的 F1，与 Full 结果接近，说明 SE 并不是当前性能优势的唯一来源；它更适合作为通道重标定和训练稳定的辅助组件，而不是论文主贡献。No-SVD 的 F1 为 ，低于 Full，但下降幅度并不足以支持“SVD 决定性能”或“SVD 带来结构压缩”的强结论。因此，消融实验更合理的结论是：核心收益来自空间保持的阶次化多项式结构，残差连接对稳定训练尤其重要，SVD 和 SE 主要承担辅助正则化或通道调节作用。
+
+\subsection{SnowCoverage 跨场景公开验证}
+
+SnowCoverage 用于检验模型在公开跨场景设置下的泛化能力。与原始小样本数据集相比，SnowCoverage 的场景来源更公开、划分更严格，也更能体现跨场景泛化压力。本文在该部分重点报告 SpatialPolyConv 及代表性遥感分割模型在 scene-disjoint 协议下的表现，关注模型在公开数据上的竞争性和积雪正类保持能力。
+
+SnowCoverage scene-disjoint 五折验证结果。
+
+表 3 显示，SpatialPolyConv 在 SnowCoverage scene-disjoint 协议下保持竞争性，并取得 0.9963 的 Recall。该结果说明，局部多项式表示不仅在原始小样本设置中有效，也能够在公开跨场景验证中保持较强的积雪正类覆盖能力。对于积雪制图而言，高 Recall 意味着模型倾向于减少积雪漏检，这对雪线连续性、积雪面积估计和后续水文分析具有实际意义。
+
+同时，SnowCoverage 结果也提示了模型行为边界。SpatialPolyConv V1 的 Precision 为 0.9448，低于其 Recall，说明模型更偏向保留积雪正类，在雪–云、雪–冰和高反射背景混淆区域可能产生更多正类预测。No-SVD 变体取得  的 F1 和 0.9956 的 Recall，与完整 V1 接近。这进一步说明，当前模型在 SnowCoverage 上的表现不能简单归因于周期性 SVD；局部多项式结构本身才是主要解释对象。
+
+需要强调的是，SnowCoverage 在本文中承担的是公开 scene-disjoint 验证角色，而不是无边界的公开榜单优越性声明。表 3 中保留的是与当前论文主线相关的代表性遥感分割模型和 SpatialPolyConv 变体，讨论重点放在跨场景协议、竞争性 F1 和高 Recall 行为上。这样的写法能够把 SnowCoverage 纳入论文证据链，同时避免把该部分叙述变成与简单模型的排名争论。
+
+\subsection{推理效率与 SVD 作用}
+
+推理基准用于进一步区分模型表达能力与实际计算代价。导师原稿中曾从理论上讨论多项式结构和 SVD 对参数效率的潜在价值，但当前 V1 的实际测量结果要求更谨慎的解释。SnowCoverage 折模型的前向测试显示，SpatialPolyConv V1 与 No-SVD 版本在 batch size 32 下的延迟和峰值显存几乎一致，说明周期性 SVD 没有改变推理阶段的计算图。
+
+SpatialPolyConv V1 与 No-SVD 版本的 SnowCoverage 推理基准，batch size 32，forward only。
+
+表 4 支持对 SVD 作用的审慎解释。SpatialPolyConv V1 的单图延迟为 0.3128 ms，No-SVD 版本为 0.3081 ms；二者峰值显存同为 1009.3 MB。这说明当前周期性 SVD 更接近训练过程中的低秩权重投影或正则化，而不是推理阶段的结构化压缩。换言之，SVD 可以作为理解模型训练稳定性和权重冗余的线索，但不能作为 V1 参数减少或加速的主要证据。
+
+这一结果并不否定 SpatialPolyConv 的方法价值，而是进一步明确了本文的贡献边界。当前 V1 模型的主要价值来自局部阶次化交互，而不是推理效率优势。若将效率作为后续工作的核心目标，需要进一步设计真正改变前向结构的因子化多项式块，并在统一硬件、batch 设置和输入尺寸下同时报告参数量、显存、吞吐和单样本延迟。
+
+\subsection{定性分析与误差讨论}
+
+定性行为可以从 Precision 和 Recall 的组合中得到解释：SpatialPolyConv 倾向于较完整地保留积雪区域，因此在 SnowCoverage 上表现出较高 Recall。在雪–云、雪–冰和高反射裸地混淆区域，这种倾向可能带来更多正类预测，并降低 Precision。对于强调漏检控制的应用，高召回率具有实际意义；对于强调边界精确和误报抑制的制图任务，则需要结合后处理或更强上下文模块。
+
+这种误差模式与模型结构有关。局部多项式交互会强化窗口内部多波段和纹理共现信号，当这些信号与积雪模式相似时，模型更可能把模糊像素归入积雪类。这一倾向有利于保留连续雪区，但在云边界、冰面和亮色裸地上可能产生误检。后续如果加入典型场景可视化、通道响应分析和错误案例图，可以进一步解释模型在哪些波段组合和局部结构上做出判断。
+
+\section{讨论}
+
+实验结果表明，SpatialPolyConv 的主要价值在于为小样本积雪覆盖分割提供了一种结构化的局部非线性建模方式。原始小样本数据集给出了最直接的有效性证据：模型在 F1、Accuracy、Precision 和稳定性方面均表现突出，说明局部窗口内的阶次化交互能够在有限标注条件下形成有效归纳偏置。SnowCoverage 则提供了更严格的公开跨场景验证，表明该结构在公开数据中仍具备竞争性，并表现出较强的积雪正类保持能力。两组实验共同支持的不是“任意数据集上无条件最优”的结论，而是“局部多项式交互适合有限样本和高召回需求的积雪分割场景”这一更稳健的判断。
+
+SpatialPolyConv 对小样本有效的原因，可以从模型结构和任务特点两个角度理解。积雪分割并不是单一波段阈值分类问题，雪、云、冰、阴影和亮色裸地之间常需要依靠多波段组合和局部空间结构共同判别。传统 CNN、U-Net、DeepLab 或 Transformer 可以通过深层堆叠学习非线性关系，但这些关系主要隐含在网络参数中；在样本很少时，模型可能需要更多数据才能稳定学习到正确组合。SpatialPolyConv 则把一阶证据、二阶共现和低秩高阶耦合作为结构先验嵌入网络，使模型在训练初期就具备表达局部组合关系的能力。这种先验不是替代数据，而是在数据不足时减少模型搜索空间。
+
+消融实验进一步说明，模型收益不能简单归因于某一个辅助模块。残差连接对稳定训练有明显贡献，因为高维多项式映射容易造成梯度传播和特征分布的不稳定；一阶、二阶和高阶结构的组合则提供了从基础证据到复杂耦合的渐进特征抽象。相比之下，SE 和周期性 SVD 更适合解释为辅助机制：SE 调整通道响应，SVD 约束权重结构。No-SVD 与完整模型在 SnowCoverage 上接近的结果提醒我们，当前 V1 的主贡献不应写成 SVD 剪枝，而应写成局部多项式表示。
+
+与现有遥感分割方法相比，SpatialPolyConv 的差异不在于引入更大模型或更复杂注意力模块，而在于改变局部特征变换的形式。FCN、U-Net 和 DeepLab 系列强调密集预测结构、跳跃连接和多尺度上下文；SegFormer、Swin-UNet 和 UCTNet 等模型强调层次化全局表示或 CNN-Transformer 融合。这些方向都很重要，但它们通常把光谱–空间交互交给深层网络隐式学习。SpatialPolyConv 则直接在局部窗口中组织不同阶次的交互，使模型结构本身携带一定解释线索。对于遥感任务，这种结构可解释性不是完全透明的物理模型，但比纯黑盒堆叠更容易与“哪些局部组合在起作用”这一问题建立联系。
+
+SnowCoverage 结果也提示了模型使用场景的边界。SpatialPolyConv 在该数据集上具有较高 Recall，适合强调积雪漏检控制的场景；但较低 Precision 表明，在需要极高边界精度或误报抑制的制图任务中，还需要更强的上下文模块、后处理策略或不确定性估计。换言之，当前模型更像一个强召回的局部判别器，而不是完整的业务级制图系统。将其与更大范围上下文、地形先验、云检测模块或时序一致性约束结合，可能是进一步提升实际应用价值的方向。
+
+当前工作仍有若干限制。第一，原始小样本数据集规模较小，且历史实验协议与公开跨场景协议不同，后续需要在统一脚本、统一划分和统一输入设置下重新整理复现包。第二，第一数据集的最终输入通道配置仍需与代码和日志逐项核对，论文正式投稿前应将波段、尺度、归一化方式和标签生成流程写成可复现表格。第三，SpatialPolyConv V1 的二阶交互会带来额外计算成本，现有推理结果并不支持将 V1 写作高效压缩模型。第四，解释性分析仍主要停留在结构阶次和消融层面，尚缺少响应热图、通道贡献、典型错误案例和不同地物场景下的定量诊断。
+
+基于这些限制，未来工作可以沿四条路径推进。首先，构建统一的公开低样本协议，特别是在 SnowCoverage 或其他 Sentinel-2 数据集上系统考察不同训练样本比例下的性能变化。其次，发展真正改变前向结构的因子化 SpatialPolyConv，使高阶交互在保持表达能力的同时降低显存和延迟。第三，补充可视化和解释实验，分析不同阶次分支在雪、云、冰、阴影和裸地场景中的响应差异。第四，将局部多项式交互与更强的全局上下文模块结合，以改善跨场景边界和误报控制。
+
+\section{结论}
+
+本文提出了面向遥感积雪覆盖分割的空间保持型多项式卷积网络 SpatialPolyConv。该方法将多项式特征交互限制在局部窗口内部，并通过一阶、二阶和低秩高阶结构组织光谱–空间关系，从而在保持像素级空间对应的同时增强小样本条件下的非线性表达能力。
+
+实验结果表明，SpatialPolyConv 在原始小样本同域数据集上取得最优 F1，并在 SnowCoverage 跨场景协议下保持竞争性和高召回率。消融实验说明，层次化多项式结构和残差连接是模型稳定性与性能的重要来源；推理分析进一步表明，当前 V1 中的周期性 SVD 更适合解释为低秩权重投影，而不是结构化压缩机制。总体而言，SpatialPolyConv 为有限标注遥感积雪分割提供了一种局部、阶次可分析且空间对齐的建模思路。后续工作将重点完善统一复现协议、公开低样本实验、因子化高效实现和更细粒度的解释分析。
+
+Belyakov, Alexey, and others. 2024. “Cloud and Snow Neural Network Segmentation Using the Electro-l No. 2 Satellite Low-Resolution Data.” Advances in Space Research. https://doi.org/10.1016/j.asr.2024.03.019.
+
+Chen, Liang-Chieh, Yukun Zhu, George Papandreou, Florian Schroff, and Hartwig Adam. 2018. “Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation.” In Proceedings of the European Conference on Computer Vision, 801–18.
+
+Hu, Jie, Li Shen, and Gang Sun. 2018. “Squeeze-and-Excitation Networks.” In Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition, 7132–41. https://doi.org/10.1109/CVPR.2018.00745.
+
+Huang, Xin, and others. 2024. “Deep-Learning-Based Semantic Segmentation of Remote Sensing Images: A Survey.” IEEE Journal of Selected Topics in Applied Earth Observations and Remote Sensing. https://doi.org/10.1109/JSTARS.2023.3335891.
+
+Kan, Xiaoyang, and others. 2023. “DSRSS-Net: Improved-Resolution Snow Cover Mapping from FY-4a Satellite Images.” Remote Sensing 15 (18): 4431. https://doi.org/10.3390/rs15184431.
+
+Li, Xin, and others. 2024. “A Review of Remote Sensing Image Segmentation by Deep Learning Methods.” International Journal of Digital Earth. https://doi.org/10.1080/17538947.2024.2328827.
+
+Liu, Ze, Yutong Lin, Yue Cao, Han Hu, Yixuan Wei, Zheng Zhang, Stephen Lin, and Baining Guo. 2021. “Swin Transformer: Hierarchical Vision Transformer Using Shifted Windows.” In Proceedings of the IEEE/CVF International Conference on Computer Vision, 10012–22. https://doi.org/10.1109/ICCV48922.2021.00986.
+
+Long, Jonathan, Evan Shelhamer, and Trevor Darrell. 2015. “Fully Convolutional Networks for Semantic Segmentation.” In Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition, 3431–40. https://doi.org/10.1109/CVPR.2015.7298965.
+
+Lv, ZhiYong, and others. 2023. “Deep Learning-Based Semantic Segmentation of Remote Sensing Images: A Review.” Frontiers in Ecology and Evolution. https://doi.org/10.3389/fevo.2023.1201125.
+
+Ma, Jian, and others. 2023. “UCTNet with Dual-Flow Architecture: Snow Coverage Mapping with Sentinel-2 Satellite Imagery.” Remote Sensing 15 (17): 4213. https://doi.org/10.3390/rs15174213.
+
+Ronneberger, Olaf, Philipp Fischer, and Thomas Brox. 2015. “U-Net: Convolutional Networks for Biomedical Image Segmentation.” In Medical Image Computing and Computer-Assisted Intervention, 234–41. https://doi.org/10.1007/978-3-319-24574-4\_28.
+
+Wang, Jian, and others. 2022. “Snow Coverage Mapping by Learning from Sentinel-2 Satellite Multispectral Images via Machine Learning Algorithms.” Remote Sensing 14 (3): 782. https://doi.org/10.3390/rs14030782.
+
+Xie, Enze, Wenhai Wang, Zhiding Yu, Anima Anandkumar, Jose M. Alvarez, and Ping Luo. 2021. “SegFormer: Simple and Efficient Design for Semantic Segmentation with Transformers.” In Advances in Neural Information Processing Systems.
+
+Yu, Wei, and others. 2024. “Snow Cover Extraction from Landsat 8 OLI Based on Deep Learning with Cross-Scale Edge-Aware and Attention Mechanism.” Remote Sensing 16 (18): 3430. https://doi.org/10.3390/rs16183430.
+
+\begin{table}[ht]
+\centering
+\caption{原始小样本同域数据集分割结果对比}
+\label{tab:original}
+\begin{tabular}{lcccccc}
+\toprule
+Model & F1 & Accuracy & Precision & Recall & Params & Time \\
+\midrule
+SpatialPolyConv &  & 0.9807 & 0.9802 & 0.9630 & 3.056M & 9.4 min \\
+MAINet &  & 0.9737 & 0.9833 & 0.9384 & 20.473M & 12.5 min \\
+SegFormer-B0 &  & 0.9672 & 0.9644 & 0.9390 & 2.719M & 7.6 min \\
+UCTNet &  & 0.9668 & 0.9805 & 0.9210 & 14.051M & 12.4 min \\
+FCN-8s &  & 0.9640 & 0.9520 & 0.9459 & 1.151M & 5.0 min \\
+CSD-HFNet &  & 0.9651 & 0.9766 & 0.9197 & 1.173M & 6.9 min \\
+U-Net &  & 0.9653 & 0.9774 & 0.9191 & 1.929M & 6.9 min \\
+DeepLabV3+ &  & 0.9648 & 0.9741 & 0.9216 & 1.210M & 5.8 min \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{SpatialPolyConv V1 消融实验结果}
+\label{tab:ablation}
+\begin{tabular}{lcccccc}
+\toprule
+Variant & F1 & Accuracy & Precision & Recall & Params & Time \\
+\midrule
+No-SE &  & 0.9796 & 0.9807 & 0.9591 & 3.055M & 7.2 min \\
+Full &  & 0.9787 & 0.9752 & 0.9621 & 3.056M & 7.9 min \\
+All-Degree-1 &  & 0.9723 & 0.9474 & 0.9790 & 0.0286M & 5.0 min \\
+No-SVD &  & 0.9733 & 0.9628 & 0.9612 & 3.056M & 7.5 min \\
+All-Degree-2 &  & 0.9703 & 0.9653 & 0.9494 & 3.092M & 7.5 min \\
+Degree-1+2 &  & 0.9675 & 0.9654 & 0.9410 & 3.026M & 7.3 min \\
+No-Residual &  & 0.9640 & 0.9875 & 0.9059 & 3.053M & 8.8 min \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{SnowCoverage 跨场景公开验证结果}
+\label{tab:snowcov}
+\begin{tabular}{lcccccc}
+\toprule
+Model & F1 & Accuracy & Precision & Recall & Params & Time \\
+\midrule
+SpectralFormer &  & 0.9735 & 0.9858 & 0.9720 & 1.920M & 48.6 min \\
+Swin-UNet &  & 0.9704 & 0.9683 & 0.9824 & 1.579M & 91.7 min \\
+SpatialPolyConv V1 No-SVD &  & 0.9654 & 0.9524 & 0.9956 & 3.055M & 306.9 min \\
+SpatialPolyConv V1 &  & 0.9607 & 0.9448 & 0.9963 & 3.055M & 244.9 min \\
+MAINet &  & 0.9626 & 0.9525 & 0.9833 & 20.471M & 255.7 min \\
+U-Net &  & 0.9607 & 0.9746 & 0.9605 & 1.928M & 43.9 min \\
+CSD-HFNet &  & 0.9592 & 0.9606 & 0.9734 & 1.169M & 83.7 min \\
+DeepLabV3+ &  & 0.9387 & 0.9489 & 0.9526 & 1.209M & 71.7 min \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{推理效率分析}
+\label{tab:inference}
+\begin{tabular}{lcccc}
+\toprule
+Model & Params & Latency / image & Throughput & Peak allocated \\
+\midrule
+SpatialPolyConv V1 & 3.055M & 0.3128 ms & 3197.8 img/s & 1009.3 MB \\
+SpatialPolyConv V1 No-SVD & 3.055M & 0.3081 ms & 3247.1 img/s & 1009.3 MB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

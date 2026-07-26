@@ -1,0 +1,30 @@
+# macOS
+.DS_Store
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.synctex(busy)
+*.toc
+*.lof
+*.lot
+*.bbl
+*.blg
+*.nav
+*.snm
+*.vrb
+*.bcf
+*.run.xml
+missfont.log
+
+# Archives / exports
+*.zip
+
+# Editor & local tooling
+.vscode/
+.claude/
+.paper-review/

@@ -1,0 +1,22 @@
+{
+  "workflow": "build_from_materials",
+  "scene": "journal",
+  "tier": "flash",
+  "output_language": "zh",
+  "target_name": "面向跨被试认知负荷识别的时延感知残差多项式EEG-fNIRS融合网络",
+  "materials_dir": "/Users/xmyang/.codex/attachments/2c51a505-4cb3-4fae-9bab-8175a9e880de",
+  "draft_path": "",
+  "user_motivation": "公开同步EEG-fNIRS数据为主体，研究认知负荷跨被试识别；算法借鉴严颖老师团队的残差多项式建模，用慧创设备做小样本跨设备验证。验证三个假设：H1双模态优于单模态；H2考虑血氧延迟优于直接同步拼接；H3残差多项式交互优于普通拼接和注意力堆叠。",
+  "official_urls": [
+    "https://faculty.nuist.edu.cn/yanying/zh_CN/index.htm",
+    "https://www.nature.com/articles/sdata20183",
+    "https://www.frontiersin.org/journals/human-neuroscience/articles/10.3389/fnhum.2017.00389/full"
+  ],
+  "special_requirements": ["中文初稿", "LaTeX格式", "包含完整五段Introduction", "包含Related Work三小节", "包含Data and Preprocessing", "包含Method四模块", "包含Experimental Setup", "包含Results模板表格", "包含Discussion五段"],
+  "word_output": "docx",
+  "translation_package": "zh",
+  "reference_mode": "web",
+  "reference_paths": ["."],
+  "citation_target_count": 20,
+  "humanize_tier": "light"
+}

@@ -1,0 +1,6 @@
+Figure contract
+Fig. 1 core conclusion: SpatialPolyConv processes local 3 x 3 windows through progressively higher-order feature maps, with a factorized rather than full third-order branch.
+Fig. 2 core conclusion: Removing the third-order factorized interaction lowers first-dataset F1 under the same ten-fold protocol.
+Fig. 3 core conclusion: Existing fold-1 SnowCoverage checkpoints provide qualitative mask examples only; no cross-model ranking is implied.
+Fig. 2 n definition: 10 cross-validation folds. Bars show mean F1; error bars show standard deviation; all fold values are retained in source_data/trilinear_ablation_first_dataset.csv.
+Fig. 3 image integrity: panels are direct crops from the provided prediction grid; no local brightness, contrast, or mask editing was applied.
