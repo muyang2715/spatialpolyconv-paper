@@ -1,0 +1,1466 @@
+% =====================================================================
+% RibNex-MI —— Part B：第 5~7 章 + thebibliography
+% 作者：Agent B
+% 说明：本文件是 .tex \textbf{片段}，不含 \documentclass / \begin{document}。
+%       所有尚未获得的实验数值统一写 TBD；不适用的单元格写 --。
+%       全篇 \cite{} key 的权威定义见 paper/BIB_KEYS.md。
+%       表格与填表脚本的对应关系见 paper/TABLE_INDEX.md。
+% =====================================================================
+
+\section{实验}
+\label{sec:exp}
+
+本章的组织顺序是：先固定数据与协议（5.1--5.2），再固定对比方法与实现（5.3--5.4），
+然后依次给出主结果（5.5）、消融（5.6）、跨数据集推广（5.7）、跨被试与少样本（5.8）、
+鲁棒性与效率（5.9）、可解释性（5.10）以及外部设备概念验证（5.11）。
+本章所有表格均给出完整表头与逐被试行；\textbf{尚未获得的数值一律标记为 TBD，不适用的
+单元格标记为 --}。正文中涉及数值的句子同样保留 TBD 占位，待实验完成后由
+\texttt{scripts/60\_summarize\_results.py} 统一回填，以保证正文陈述与落盘结果严格一致。
+
+% ---------------------------------------------------------------------
+\subsection{数据集}
+\label{sec:datasets}
+
+本文使用三个公开数据集，其事实性参数汇总于表~\ref{tab:datasets}。
+
+\textbf{BCIC-IV-2a}~\cite{brunner2008,tangermann2012,bcicomp4}。BCI Competition IV 数据集
+2a 包含 9 名被试（记为 S1--S9），22 通道 EEG（另含 3 路 EOG，本文不使用），采样率
+250~Hz。每名被试在\textbf{两个不同日期}分别完成一次会话，每次会话含 6 个 run、共 288 个
+试次，四个类别各 72 个试次。四个类别为\textbf{左手运动想象、右手运动想象、双脚运动想象、
+舌部运动想象}。需要明确的是，这四类是\textbf{运动想象任务类别}：``左手''/``右手''指
+想象相应一侧手的运动，``双脚''与``舌部''分别指想象双足与舌的运动。这四个标签是
+\textbf{任务类别标签，不是具体的手部动作序列}：该数据集并未要求被试想象任何特定的
+抓取、开合或关节运动模式，因此本文在任何位置都不把这四类解读为具体动作。
+按照该数据集的通行做法，本文取线索呈现后 0.5--3.5~s 的区间作为分析窗。
+
+\textbf{Shin hBCI}~\cite{shin2017}。该数据集包含 29 名健康被试的同步 EEG--NIRS 记录，
+任务包括左/右手运动想象与心算。其公开预处理版本的 EEG 为 30 通道、采样率 200~Hz。
+本文\textbf{只使用其 EEG 部分}，并\textbf{只保留左手/右手运动想象两类}，构成二分类任务，
+用于跨数据集与跨采集系统的验证。心算任务与 NIRS 通道不在本篇范围内。
+
+\textbf{HEFMI-ICH}~\cite{hefmi2025}。该数据集包含 17 名健康被试与 20 名脑出血
+（intracerebral hemorrhage, ICH）患者的同步 EEG--fNIRS 记录，任务为左/右手运动想象。
+EEG 为 32 通道、采样率 256~Hz；fNIRS 为 90 通道、采样率 11~Hz，fNIRS 采集设备为
+慧创 NirScan 系统。该数据集的原始数据、预处理试次与分析代码均已公开发布。
+本文\textbf{只使用其 EEG 部分}，将其作为临床外部验证集：健康组用于检验方法能否迁移到
+另一套采集系统与另一种电极布局，患者组用于观察方法在病理脑信号上的行为。
+本篇不进行 EEG--fNIRS 多模态融合，理由见 6.4 节。
+
+\textbf{关于合成数据的声明}。代码库在原始数据缺失时可退化为合成运动想象数据以保证
+流程可运行（\texttt{allow\_synthetic=True}，此时数据包名以 \texttt{synthetic} 开头，日志带
+\texttt{[SYNTHETIC]} 前缀）。\textbf{本文报告的全部结果均来自真实公开数据}；合成数据仅用于单元
+测试与端到端流程冒烟，其输出不进入本章任何表格，也不用于任何结论。
+
+\begin{table*}[ht]
+\centering
+\caption{三个数据集的事实性参数。表中 TBD 项为待按原始发布材料逐一核填的计数量，
+不参与任何结论。本文只使用各数据集的 EEG 通道。}
+\label{tab:datasets}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc}
+\toprule
+\textbf{属性} & \textbf{BCIC-IV-2a} & \textbf{Shin hBCI} & \textbf{HEFMI-ICH} \\
+\midrule
+被试数         & 9        & 29       & 17 健康 + 20 ICH \\
+EEG 通道数     & 22       & 30       & 32 \\
+EEG 采样率     & 250 Hz   & 200 Hz   & 256 Hz \\
+类别数（本文） & 4        & 2        & 2 \\
+会话数/被试    & 2        & TBD      & TBD \\
+试次数/会话    & 288      & TBD      & TBD \\
+每类试次数     & 72       & TBD      & TBD \\
+其他模态       & --       & NIRS     & fNIRS 90 通道 / 11 Hz \\
+本文用途       & 主结果   & 跨数据集 & 临床外部验证 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------------
+\subsection{评估协议}
+\label{sec:protocols}
+
+本文使用五类评估协议。为便于与已有基准结果对照，协议定义尽量沿用 MI-BCI 基准
+框架中的通行做法~\cite{jayaram2018moabb}。协议实现集中在 \texttt{src/training/splits.py}，是全流程唯一的划分
+入口，协议名与代码中的标识符一致，以保证论文陈述与实现不产生偏离。
+
+\subsubsection*{P1 被试内跨会话（主结果协议）}
+
+主结果协议为\textbf{被试内跨会话}（\texttt{within\_subject\_cross\_session}）：对每名被试，
+以其\textbf{会话 1 的全部试次训练、会话 2 的全部试次测试}，每名被试构成一折，
+BCIC-IV-2a 上共 9 折。选择该协议的原因是它直接对应实际部署场景——模型在某一天
+标定，在另一天使用。
+
+我们在此明确声明：\textbf{本文不使用随机 7:3 划分作为主结果}，也不使用会话内 $K$ 折
+交叉验证作为主结果。随机划分会使同一会话、时间上相邻的试次同时出现在训练与测试
+集中，从而系统性高估跨会话部署性能；会话内 $K$ 折（\texttt{within\_session\_cv}）在本文中
+仅用于代码调试与超参搜索的合理性检查，\textbf{其结果不出现在本章任何表格中}。
+
+\subsubsection*{防止信息泄漏的具体约定}
+
+在所有协议下，以下量\textbf{只使用训练数据拟合}，再以 \texttt{transform} 的方式应用到测试数据：
+(i) 通道级标准化与幅度缩放参数；(ii) 每频带的黎曼参考均值 $G^b$（对应
+\texttt{TangentSpaceMapper.fit}，其 \texttt{references\_} 仅由训练折的 SPD 矩阵计算）；
+(iii) 共享功能连接底图 $A_0$ 及由其导出的 spatial / route / neighbor / centrality
+四种关系（对应 \texttt{build\_base\_graph}，该函数在实现上只接受训练折数据，
+函数内部不接触测试数据）；(iv) 任何特征选择、降维或白化；(v) 早停与超参选择所依赖
+的验证集——由 \texttt{inner\_validation\_split} 从训练折\textbf{内部}再切一层，测试数据不参与
+早停判断。\textbf{测试被试与测试会话的标签在任何阶段都不参与拟合。}
+
+\subsubsection*{会话重心化的 transductive 边界}
+
+4.4 节的会话重心化对每个 (被试, 会话) 用该会话的黎曼均值 $M$ 做白化，
+$C\mapsto M^{-1/2}CM^{-1/2}$。对训练会话，$M$ 由该会话的训练部分估计；对测试会话，
+$M$ 由该会话的\textbf{无标注}协方差矩阵估计，不使用任何测试标签。这构成一个
+\textbf{transductive} 假设：要求在推理前一次性获得目标会话的一批无标注试次。
+该设定在 BCI 的无监督对齐文献中是常见做法~\cite{zanini2018,jayaram2016,he2020}，
+其作用与 SPD 网络内部的黎曼批归一化~\cite{brooks2019} 目标相近，区别在于本文把对齐
+放在网络之外的 SPD 表示上，因此可与任意下游模型组合，
+但它并不等价于严格的在线单试次因果处理。为此我们在消融中给出关闭会话对齐
+（\texttt{level="none"}）的结果（表~\ref{tab:ablation}，A9 行），并在 6.4 节把该假设
+明确列为本文的局限性。
+
+\subsubsection*{P2 跨被试留一（LOSO）}
+
+\texttt{loso} 协议：每次留出 1 名被试的全部试次作为测试集，其余 $N-1$ 名被试的全部试次
+作为训练集，BCIC-IV-2a 上共 9 折。该协议度量完全无标定情况下的跨被试泛化能力，
+是最严格的设定：留出被试既不参与模型训练，也不参与黎曼均值、功能底图与标准化的
+拟合。
+
+\subsubsection*{P3 少样本校准}
+
+\texttt{few\_shot} 协议在 LOSO 的基础上，把目标被试的\textbf{每类 $k$ 个}标注试次加入训练集，
+$k\in\{0,5,10,20\}$。关键约定是：\textbf{校准试次从目标被试的第一个会话中分层抽取，
+测试集为目标被试的其余全部试次，因此校准集与测试集不共享任何试次}（实现上由
+\texttt{np.setdiff1d(tgt, calib)} 保证，\texttt{Fold.\_\_post\_init\_\_} 会再次检查训练/测试索引不重叠）。
+$k=0$ 时退化为标准 LOSO（零样本）。为降低抽样方差，每个 $k$ 用 3 个随机种子重复，
+报告种子与被试上的均值与标准差。该协议回答的是：为把一个未见被试带到可用水平，
+最少需要多少标定试次。
+
+\subsubsection*{P4 跨数据集迁移}
+
+三条迁移路径：(a) BCIC-IV-2a $\to$ Shin hBCI；(b) Shin hBCI $\to$ HEFMI-ICH 健康组；
+(c) HEFMI-ICH 健康组 $\to$ HEFMI-ICH 患者组。跨数据集迁移需要两步对齐：
+\textbf{类别对齐}——统一取左手/右手运动想象二分类（因此 2a 作为源域时只使用其左手与
+右手两类，双脚与舌部类别被丢弃）；\textbf{通道对齐}——取源域与目标域电极名的交集，
+按标准 10--10 命名匹配，交集之外的电极被丢弃。通道交集会带来信息损失，且不同数据集
+的采样率与参考电极不同，因此跨数据集结果只用于回答``方法是否可跨采集系统迁移''
+这一定性问题，不用于与同域结果作绝对数值比较（详见 6.4 节）。
+
+\subsubsection*{P5 鲁棒性}
+
+鲁棒性实验只扰动\textbf{测试侧输入}，模型与所有拟合量保持主协议下的取值不变，
+以隔离``模型对输入退化的敏感性''与``重新训练带来的适应''两种效应。扰动类型见
+表~\ref{tab:robust}。
+
+\subsubsection*{指标与汇总方式}
+
+主指标为 Accuracy、Balanced Accuracy、Macro-F1 与 Cohen's $\kappa$，实现见
+\texttt{src/evaluation/metrics.py}。同时报告四个指标的原因是：Accuracy 在类别近似均衡时
+最直观；Balanced Accuracy 与 Macro-F1 对类别偏置敏感，可暴露``总是预测多数类''
+的退化解；$\kappa$ 扣除了随机一致性，便于跨类别数（四分类 vs.\ 二分类）作定性比较。
+汇总方式统一为：\textbf{先在每一折内计算指标，再在折（即被试）之间取均值与标准差}，
+不对试次做池化，避免试次数较多的被试主导整体结果。所有结果按
+\texttt{src/utils/io.py} 的长表约定落盘为
+\texttt{outputs/<exp>/results.csv}，列为
+\texttt{[dataset, protocol, model, subject, session, fold, metric, value]}。
+
+% ---------------------------------------------------------------------
+\subsection{对比基线}
+\label{sec:baselines}
+
+我们在完全相同的协议、相同的折划分与相同的预处理输入下比较 \textbf{19 个基线}，
+分四组，其选取参考了 MI 解码的方法学综述~\cite{lotte2018}。所有基线与本文方法共享
+同一份试次划分文件与同一套防泄漏约定；
+传统方法与深度方法的差异因此只反映建模方式，而非划分或预处理差异。
+
+\textbf{第一组：传统 MI 解码（5 个）。}
+(1) \emph{CSP+LDA}~\cite{ramoser2000,blankertz2008}、(2) \emph{CSP+SVM}~\cite{ramoser2000,pedregosa2011}：
+共空间模式是运动想象解码的长期强基线，用以确认本文的预处理与划分没有破坏最基本的
+ERD/ERS 判别信息~\cite{pfurtscheller1999}。
+(3) \emph{FBCSP}~\cite{ang2008,ang2012}：BCI Competition IV 的获胜方法之一，
+也是本文多频带设计最直接的传统对照——若 RibNex-MI 不能超过 FBCSP，则多频带黎曼
+表示相对多频带线性滤波并无增益。
+(4) \emph{Riemannian MDM}~\cite{barachant2012,yger2017}：不含任何可学习参数的黎曼最小距离
+均值分类器，用于界定``纯几何''能达到的水平。
+(5) \emph{Tangent Space + LDA}~\cite{barachant2013}：把 SPD 矩阵投影到切空间后
+向量化再线性分类，是本文``节点级纤维''最重要的对照——两者使用同一批切空间矩阵，
+差别仅在于是否保留节点结构，因此直接检验 H1。
+
+\textbf{第二组：深度 EEG 模型（5 个）。}
+(6) \emph{EEGNet}~\cite{lawhern2018} 与 (7) \emph{ShallowConvNet}~\cite{schirrmeister2017}：
+参数量小、复现性好的两个标准深度基线，是该领域事实上的对照下限~\cite{roy2019,craik2019}。
+(8) \emph{FBCNet}~\cite{mane2021}：显式使用频带分解与方差层，与本文共享``多频带 +
+二阶统计''的思路，用于检验黎曼几何相对欧氏方差池化的增益。
+(9) \emph{ATCNet}~\cite{altaheri2023}：注意力与时间卷积结合的强基线，代表当前
+BCIC-IV-2a 上的高性能卷积类方法。
+(10) \emph{EEG Conformer}~\cite{song2023}：卷积与自注意力混合结构，用于说明本文
+不依赖注意力机制也能取得竞争力；需要注意其参数量显著高于本文方法（表~\ref{tab:efficiency}）。
+
+\textbf{第三组：图模型（4 个）。}
+(11) \emph{GCN}~\cite{kipf2017}：以电极为节点、物理邻接为图的标准图卷积，
+是底空间建模的最简形式。
+(12) \emph{DGCNN}~\cite{song2020}：邻接矩阵完全可学习，代表``完全动态图''的一端；
+与 (11) 的``完全固定图''一端共同构成 H2 的两个极端对照。
+(13) \emph{BrainGNN}~\cite{li2021}：带 ROI 池化与可解释性设计的脑图网络，
+说明本文的可解释性主张相对已有脑图方法的位置。
+(14) \emph{原版 NexusNet}~\cite{nexusnet2025}：本文关系聚合模块的来源。原文报告在
+BCIC-IV-2a 上约 78.78\% 的准确率、约 3.44K 参数与约 0.88M FLOPs；\textbf{这些数字是原文
+报告值，不是本文的复现结果}。本文按 \texttt{src/models/nexusnet\_original.py} 独立复现，
+在自己的协议下重新评测（表~\ref{tab:main}），复现值与原文报告值不作等价解释，
+因为划分协议与预处理并不相同。
+
+\textbf{第四组：几何表示与本文变体（5 个）。}
+(15) \emph{黎曼特征 + MLP}：把切空间矩阵向量化后接多层感知机，检验``有黎曼、无结构''。
+(16) \emph{黎曼特征 + GCN}：把同一个全局切空间向量分配给所有节点后做图卷积——
+这是文献中常见但存在缺陷的做法（所有电极的初始特征相同），本文把它作为\textbf{反面对照}
+列出，用于说明节点级纤维不是同一做法的重命名。
+(17) \emph{黎曼节点特征 + NexusNet}：节点级纤维送入原版 NexusNet 的关系聚合，
+但不使用命令截面原型头，用于单独隔离截面头的贡献（H3）。
+(18) \emph{纤维统计 + LDA}（本文自设的白盒对照）：用手工纤维读取
+（\texttt{fiber\_statistics}：均值、标准差、相邻窗欧氏形变、相邻窗相关性、线性趋势斜率、
+三分位数）替代可学习纤维编码器，后接线性分类器，用于界定手工几何特征的水平。
+(19) \emph{普通动态连接统计 + 同一分类器}（\textbf{关键对照}）：用常规滑窗动态功能连接
+统计量（\texttt{dynamic\_connectivity\_stats}）替换纤维张量，\textbf{保持下游 Nexus 底空间建模与
+命令截面头完全不变}。该对照是本文最重要的证伪性实验：如果它与完整 RibNex-MI
+表现相当，则说明所谓``纤维丛结构''只是对普通动态连接特征的重新命名，本文的几何
+主张不成立。该行同时出现在主表与消融表（表~\ref{tab:ablation}，A12 行）。
+
+% ---------------------------------------------------------------------
+\subsection{实现细节}
+\label{sec:impl}
+
+\textbf{预处理与多频带分解。}原始 EEG 先经 50~Hz 陷波（\texttt{notch\_filter}），再由
+四阶 Butterworth 零相位滤波器组（\texttt{sosfiltfilt}）分解为 $N_b=4$ 个频带：
+\textbf{8--12、12--16、16--24、24--30~Hz}。该划分覆盖 $\mu$ 与 $\beta$ 两个与
+ERD/ERS 直接相关的频段~\cite{pfurtscheller1999,pfurtscheller2001}，并在 $\beta$ 段
+使用较宽的带宽以控制协方差估计的方差。零相位滤波避免了引入频带间不一致的相位延迟。
+
+\textbf{试次内时间子窗。}在线索后 0.5--3.5~s 的分析窗内切出 $N_w=3$ 个长度为
+1~s、步长为 1~s 的子窗：\textbf{0.5--1.5、1.5--2.5、2.5--3.5~s}（\texttt{split\_time\_windows}）。
+于是纤维序列长度 $S=N_b\cdot N_w=12$，序号约定为 $s=b\cdot N_w+m$（行主序，
+频带在外、子窗在内），与 \texttt{SPEC} §1 一致。子窗个数、长度与分析窗起止点\textbf{由训练集的
+内层验证集选定}（\texttt{inner\_validation\_split}），测试数据不参与该选择；在被试内跨会话
+协议下训练折只含单一被试，\texttt{inner\_validation\_split} 自动退化为分层试次切分（组数
+不足 3 时的分支），这一点在实现上是显式的。
+
+\textbf{协方差与正则。}每个 (频带, 子窗) 内按
+$C_i^{b,m}=\frac{1}{T_w-1}X_i^{b,m}(X_i^{b,m})^\top+\epsilon I$ 估计协方差，
+默认使用 OAS 收缩估计~\cite{chen2010}（\texttt{trial\_covariance(estimator="oas")}），
+并加上 $\epsilon=10^{-6}$ 的对角正则以保证严格正定；\texttt{is\_spd} 在每次构造后检查最小
+特征值为正。黎曼均值用 AIRM 下的 Karcher 均值迭代求解~\cite{karcher1977,moakher2005,pennec2006}，
+收敛阈值 $10^{-8}$、最多 100 次迭代，\textbf{每个频带各自求一个参考均值}
+（\texttt{per\_band=True}）。
+
+\textbf{张量形状链。}$(B,N,T)\to(B,N_b,N,T)\to(B,N_b,N_w,N,T_w)\to
+(B,N_b,N_w,N,N)\to(B,N,S,N)\to(B,N,d)\to(B,d)\to(B,K)$。
+默认 $d=32$；在 BCIC-IV-2a 上 $N=22$、$K=4$、$S=12$。
+
+\textbf{底空间构建。}$A_0=\alpha A_{\mathrm{physical}}+(1-\alpha)A_{\mathrm{functional}}$。
+$A_{\mathrm{physical}}$ 由标准 10--10 电极球面坐标的 $k$ 近邻高斯核给出（$k=6$）；
+$A_{\mathrm{functional}}$ 由训练折的频带相干性给出（实现同时支持相位锁定值
+~\cite{lachaux1999} 与相关/协方差三种度量），\textbf{先按类别求均值再对类别取平均}
+（\texttt{class\_balanced=True}），以免类别不均衡时底图偏向多数类。$\alpha$ 的搜索范围与
+选定值见表~\ref{tab:hparams}。相干性对容积传导敏感~\cite{nolte2004}，因此我们在
+5.10 与 6.2 节把 $A_0$ 的解释限定在``哪些电极对被模型用作信息通路''，
+而不声称它反映解剖连接。
+
+\textbf{优化与训练。}优化器为 AdamW~\cite{kingma2015,loshchilov2019}，
+余弦退火学习率，交叉熵损失加原型损失与底空间稳定性损失
+$\mathcal{L}=\mathcal{L}_{\mathrm{CE}}+\lambda_1\mathcal{L}_{\mathrm{proto}}
++\lambda_2\mathcal{L}_{\mathrm{base}}$。类别不均衡时使用按频次倒数的类别权重。
+早停以内层验证集的 Balanced Accuracy 为准则，耐心值见表~\ref{tab:hparams}；
+早停选出的检查点用于测试，测试集不参与任何早停判断。所有超参
+（学习率、批大小、权重衰减、$d$、$\alpha$、$\lambda_1$、$\lambda_2$、耐心值、
+时间窗配置）\textbf{只在训练折的内层验证集上搜索}，搜索空间与选定值列于
+表~\ref{tab:hparams}；同一组超参在所有折间共享，不做逐被试调参。
+
+\textbf{随机性与重复。}每个实验用 5 个随机种子（0--4）重复，种子同时控制参数初始化、
+数据打乱与少样本抽样（\texttt{set\_seed} 与 \texttt{seed\_worker}）。表格中的均值与标准差在
+``折 $\times$ 种子''上计算，除非另有说明。
+
+\textbf{硬件与软件。}实验在 TBD 硬件（CPU：TBD；GPU：TBD；内存：TBD）上完成。
+软件版本：Python TBD、PyTorch TBD~\cite{paszke2019}、NumPy TBD~\cite{harris2020}、
+SciPy TBD~\cite{virtanen2020}、scikit-learn TBD~\cite{pedregosa2011}。
+每次运行的环境快照由 \texttt{write\_run\_meta} 自动落盘为
+\texttt{outputs/<exp>/run\_meta.json}，包含 git commit、平台与依赖版本，
+定稿时由该文件回填上述 TBD。
+
+\begin{table}[ht]
+\centering
+\caption{超参搜索空间与选定值。全部搜索只在训练折的内层验证集
+（\texttt{inner\_validation\_split}）上进行，测试数据不参与。选定值待实验完成后回填。}
+\label{tab:hparams}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lcc}
+\toprule
+\textbf{超参} & \textbf{搜索空间} & \textbf{选定值} \\
+\midrule
+学习率 $\eta$              & $\{10^{-4},3\times10^{-4},10^{-3}\}$ & TBD \\
+批大小                     & $\{16,32,64\}$                        & TBD \\
+权重衰减                   & $\{10^{-4},10^{-3},10^{-2}\}$         & TBD \\
+最大轮数                   & 200（配早停）                          & TBD \\
+早停耐心值                 & $\{20,30,50\}$                        & TBD \\
+节点嵌入维度 $d$           & $\{16,32,64\}$                        & TBD \\
+底图混合系数 $\alpha$      & $\{0,0.25,0.5,0.75,1\}$               & TBD \\
+原型损失权重 $\lambda_1$   & $\{0,0.05,0.1,0.2\}$                  & TBD \\
+底空间损失权重 $\lambda_2$ & $\{0,0.01,0.05,0.1\}$                 & TBD \\
+纤维编码器                 & $\{$stat, tcn$\}$                     & TBD \\
+时间子窗配置               & $\{1,2,3\}$ 个 1 s 子窗                & TBD \\
+温度 $\tau$（截面头）      & 可学习，初值 1.0                       & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------
+\subsection{主结果：BCIC-IV-2a 被试内跨会话}
+\label{sec:main}
+
+表~\ref{tab:main} 给出被试内跨会话协议下 BCIC-IV-2a 上逐被试的准确率，
+表~\ref{tab:main_metrics} 给出四个指标的汇总。
+
+在被试内跨会话协议下，RibNex-MI 的平均准确率为 TBD\%，较最强基线（TBD）高
+TBD 个百分点（表~\ref{tab:main}）；平均 Balanced Accuracy 为 TBD\%、
+Macro-F1 为 TBD、Cohen's $\kappa$ 为 TBD（表~\ref{tab:main_metrics}）。
+折间标准差为 TBD 个百分点，在所比较方法中排第 TBD 位。
+逐被试地看，RibNex-MI 在 TBD 名被试上取得该被试的最高准确率；
+在 S\,TBD 上相对最强基线出现 TBD 个百分点的下降，该被试的行为在 6.2 节讨论。
+四组基线的组内最强方法分别为 TBD（传统）、TBD（深度）、TBD（图模型）与
+TBD（几何变体）。
+
+关于与原版 NexusNet 的比较需要两点说明。第一，本文复现的 NexusNet 在本协议下
+准确率为 TBD\%，而原文在 BCIC-IV-2a 上报告约 78.78\%~\cite{nexusnet2025}；
+两个数字\textbf{不可直接比较}，因为原文的划分协议、预处理与试次选择与本文不同，本文
+统一采用会话 1 训练 / 会话 2 测试的严格跨会话划分。第二，本文只把原文报告值用于
+说明复现的量级是否合理，不用于任何性能主张。
+
+关键对照（基线 19，普通动态连接统计 + 同一分类器）的平均准确率为 TBD\%，
+与完整 RibNex-MI 相差 TBD 个百分点。\textbf{该差值是判定本文几何主张能否成立的核心
+依据}：若差值不显著（Holm 校正后 $p>0.05$），则应认为节点级黎曼纤维相对普通动态
+连接统计没有实质增益，本文的结论需要相应收缩（见 6.1 节）。
+
+\begin{table*}[ht]
+\centering
+\caption{BCIC-IV-2a 被试内跨会话协议（会话 1 训练 / 会话 2 测试）逐被试准确率（\%）。
+所有方法共享相同折划分、相同预处理与相同防泄漏约定；标准差在 5 个随机种子上计算，
+Mean$\pm$Std 为 9 名被试上的均值与标准差。数值待实验完成后回填，当前一律为 TBD。
+$^\dagger$ 本文独立复现，与原文报告值不作等价解释。$^\ddagger$ 反面对照与关键对照，
+见 5.3 节。}
+\label{tab:main}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccccccccc}
+\toprule
+\textbf{方法} & \textbf{S1} & \textbf{S2} & \textbf{S3} & \textbf{S4} &
+\textbf{S5} & \textbf{S6} & \textbf{S7} & \textbf{S8} & \textbf{S9} &
+\textbf{Mean$\pm$Std} \\
+\midrule
+\multicolumn{11}{l}{\textit{第一组：传统 MI 解码}} \\
+CSP + LDA                 & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+CSP + SVM                 & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+FBCSP                     & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+Riemannian MDM            & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+Tangent Space + LDA       & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\multicolumn{11}{l}{\textit{第二组：深度 EEG 模型}} \\
+EEGNet                    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+ShallowConvNet            & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+FBCNet                    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+ATCNet                    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+EEG Conformer             & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\multicolumn{11}{l}{\textit{第三组：图模型}} \\
+GCN                       & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+DGCNN                     & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+BrainGNN                  & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+NexusNet（原版）$^\dagger$ & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\multicolumn{11}{l}{\textit{第四组：几何表示与本文变体}} \\
+黎曼特征 + MLP             & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+黎曼特征 + GCN$^\ddagger$  & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+黎曼节点特征 + NexusNet    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+纤维统计 + LDA             & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+动态连接统计 + 同一分类器$^\ddagger$ & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\textbf{RibNex-MI（完整，本文）} & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[ht]
+\centering
+\caption{BCIC-IV-2a 被试内跨会话协议下的四指标汇总（9 名被试 $\times$ 5 个种子的
+均值 $\pm$ 标准差）。Acc.\ 与 BAcc.\ 为百分数，Macro-F1 与 $\kappa$ 为 0--1 取值。
+数值待回填。}
+\label{tab:main_metrics}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{方法} & \textbf{Acc.\ (\%)} & \textbf{BAcc.\ (\%)} & \textbf{Macro-F1} & \textbf{$\kappa$} \\
+\midrule
+CSP + LDA                    & TBD & TBD & TBD & TBD \\
+CSP + SVM                    & TBD & TBD & TBD & TBD \\
+FBCSP                        & TBD & TBD & TBD & TBD \\
+Riemannian MDM               & TBD & TBD & TBD & TBD \\
+Tangent Space + LDA          & TBD & TBD & TBD & TBD \\
+\midrule
+EEGNet                       & TBD & TBD & TBD & TBD \\
+ShallowConvNet               & TBD & TBD & TBD & TBD \\
+FBCNet                       & TBD & TBD & TBD & TBD \\
+ATCNet                       & TBD & TBD & TBD & TBD \\
+EEG Conformer                & TBD & TBD & TBD & TBD \\
+\midrule
+GCN                          & TBD & TBD & TBD & TBD \\
+DGCNN                        & TBD & TBD & TBD & TBD \\
+BrainGNN                     & TBD & TBD & TBD & TBD \\
+NexusNet（原版）              & TBD & TBD & TBD & TBD \\
+\midrule
+黎曼特征 + MLP                & TBD & TBD & TBD & TBD \\
+黎曼特征 + GCN                & TBD & TBD & TBD & TBD \\
+黎曼节点特征 + NexusNet       & TBD & TBD & TBD & TBD \\
+纤维统计 + LDA                & TBD & TBD & TBD & TBD \\
+动态连接统计 + 同一分类器      & TBD & TBD & TBD & TBD \\
+\midrule
+\textbf{RibNex-MI（完整）}    & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsubsection*{统计显著性}
+
+由于被试数较少（$n=9$），我们采用非参数流程~\cite{demsar2006}：先用 Friedman 检验
+判断 20 个方法在 9 名被试上的准确率是否存在整体差异~\cite{friedman1937}；
+若整体显著，再用 Wilcoxon 符号秩检验~\cite{wilcoxon1945} 对 RibNex-MI 与每个基线
+作配对比较，并用 Holm 方法校正 19 次多重比较~\cite{holm1979}；准确率差值的 95\%
+置信区间由 10\,000 次自助重采样给出~\cite{efron1993}。检验实现见
+\texttt{src/evaluation/statistics.py}。结果列于表~\ref{tab:stats}。
+
+Friedman 检验的统计量为 TBD（$df=$ TBD，$p=$ TBD）。在 Holm 校正后，
+RibNex-MI 显著优于 TBD 个基线（$p<0.05$），与 TBD 个基线无显著差异。
+需要强调的是，$n=9$ 的配对检验功效有限，未达显著不应被解读为``等价''；
+我们同时报告效应量与置信区间，供读者自行判断实际差异的大小。
+
+\begin{table*}[ht]
+\centering
+\caption{RibNex-MI 与各基线在 BCIC-IV-2a 被试内跨会话协议下的配对统计检验
+（$n=9$ 名被试，指标为准确率）。$\Delta$ 为 RibNex-MI 减去基线的准确率差（百分点），
+CI 为该差值的 95\% 自助置信区间，$r$ 为配对秩效应量，$p_{\mathrm{Holm}}$ 为 Holm
+校正后的 $p$ 值。Friedman 检验：统计量 TBD，$df=$ TBD，$p=$ TBD。数值待回填。}
+\label{tab:stats}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{基线} & \textbf{平均秩} & \textbf{$\Delta$} & \textbf{95\% CI} & \textbf{$r$} & \textbf{$p_{\mathrm{Holm}}$} \\
+\midrule
+CSP + LDA                & TBD & TBD & TBD & TBD & TBD \\
+CSP + SVM                & TBD & TBD & TBD & TBD & TBD \\
+FBCSP                    & TBD & TBD & TBD & TBD & TBD \\
+Riemannian MDM           & TBD & TBD & TBD & TBD & TBD \\
+Tangent Space + LDA      & TBD & TBD & TBD & TBD & TBD \\
+EEGNet                   & TBD & TBD & TBD & TBD & TBD \\
+ShallowConvNet           & TBD & TBD & TBD & TBD & TBD \\
+FBCNet                   & TBD & TBD & TBD & TBD & TBD \\
+ATCNet                   & TBD & TBD & TBD & TBD & TBD \\
+EEG Conformer            & TBD & TBD & TBD & TBD & TBD \\
+GCN                      & TBD & TBD & TBD & TBD & TBD \\
+DGCNN                    & TBD & TBD & TBD & TBD & TBD \\
+BrainGNN                 & TBD & TBD & TBD & TBD & TBD \\
+NexusNet（原版）          & TBD & TBD & TBD & TBD & TBD \\
+黎曼特征 + MLP            & TBD & TBD & TBD & TBD & TBD \\
+黎曼特征 + GCN            & TBD & TBD & TBD & TBD & TBD \\
+黎曼节点特征 + NexusNet   & TBD & TBD & TBD & TBD & TBD \\
+纤维统计 + LDA            & TBD & TBD & TBD & TBD & TBD \\
+动态连接统计 + 同一分类器  & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\textbf{RibNex-MI（参考）} & TBD & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------------
+\subsection{消融实验}
+\label{sec:ablation}
+
+表~\ref{tab:ablation} 报告 12 项消融与 1 个关键对照，全部在与主结果完全相同的
+被试内跨会话协议、相同折划分与相同超参搜索预算下重新训练。表中``假设''列标注每一行
+检验的研究假设：H1（节点级黎曼表示优于全局向量化）、H2（共享功能连接底空间优于
+完全固定或完全动态图）、H3（命令截面建模优于普通全连接分类）。
+
+按照假设分组解读预期如下（数值待回填，此处只陈述判定规则，不预设结论）：
+
+\textbf{H1 相关行（A2、A3、A4、A11、A12）。}若 H1 成立，则 A2（去掉黎曼表示，
+改用原始协方差/频带功率）、A3（全局切空间向量并复制给所有节点）与 A4（去掉纤维
+编码器、在 $S$ 轴直接平均）都应显著低于完整模型；其中 \textbf{A3 是最关键的一行}——它与
+完整模型使用同一批切空间矩阵，唯一差别是是否保留节点结构，因此 A3 与完整模型的差
+即为``节点保持''本身的贡献。若 A3 与完整模型差异不显著，则 H1 不成立，
+本文应改为主张多频带黎曼特征有效而节点结构无关。
+A12（关键对照）若与完整模型相当，则说明纤维张量提供的信息可由普通动态连接统计
+替代，H1 的几何解释需要收缩为工程解释。
+
+\textbf{H2 相关行（A5、A6、A7）。}若 H2 成立，则 A5（$\alpha=1$，仅物理图）与
+A6（$\alpha=0$，仅功能图）都应低于混合底图，且 A7（用 GCN 替换 Nexus 关系聚合）
+应低于完整模型。若 A5 与完整模型无差异，说明功能连接项没有贡献，$A_0$ 可简化为
+纯几何邻接；若 A6 更优，则应重新考虑是否需要物理先验。表~\ref{tab:ablation}
+同时给出不同 $\alpha$ 取值的敏感性行（A5a--A5c），以避免把单点比较误当作趋势。
+
+\textbf{H3 相关行（A8、A1）。}若 H3 成立，则 A8（去掉命令截面原型头、改用普通
+全连接 softmax）应低于完整模型，且该差距在跨被试与少样本协议下应更明显（原型头
+的收益预期主要体现在低数据量与分布偏移条件下）。A1（原始 NexusNet）作为整体上界/
+下界参照，说明全部改动的联合效应。
+
+\textbf{其余行。}A9（去掉会话对齐）量化 transductive 对齐假设带来的收益，
+其数值同时是 6.4 节局限性讨论的定量依据；A10（单频带 8--30~Hz）与 A11（去掉时间
+子窗、$N_w=1$）分别量化频带分解与试次内时间结构的贡献。
+
+\begin{table*}[ht]
+\centering
+\caption{RibNex-MI 消融与关键对照（BCIC-IV-2a 被试内跨会话协议，与表~\ref{tab:main}
+同一批实验设置）。``假设''列为该行所检验的研究假设；$\Delta$ 为相对完整模型的准确率
+变化（百分点）。A12 为关键对照：保持下游 Nexus 底空间建模与命令截面头不变，
+仅把纤维张量替换为普通滑窗动态连接统计。数值待回填。}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llccccc}
+\toprule
+\textbf{ID} & \textbf{变体} & \textbf{假设} & \textbf{Acc.\ (\%)} & \textbf{$\Delta$} & \textbf{Macro-F1} & \textbf{$\kappa$} \\
+\midrule
+A0  & \textbf{RibNex-MI（完整）}                                & --      & TBD & --  & TBD & TBD \\
+\midrule
+A1  & 原始 NexusNet（不含本文任何改动）                          & H1,H2,H3 & TBD & TBD & TBD & TBD \\
+A2  & 去掉黎曼表示（原始协方差 / 频带功率替代切空间）             & H1      & TBD & TBD & TBD & TBD \\
+A3  & 全局切空间向量（向量化后复制给所有节点）                    & H1      & TBD & TBD & TBD & TBD \\
+A4  & 去掉纤维编码（$S$ 轴直接平均，不做时序建模）                & H1      & TBD & TBD & TBD & TBD \\
+A5  & 固定物理图（$\alpha=1$，无功能连接项）                      & H2      & TBD & TBD & TBD & TBD \\
+A5a & 底图混合 $\alpha=0.25$                                     & H2      & TBD & TBD & TBD & TBD \\
+A5b & 底图混合 $\alpha=0.75$                                     & H2      & TBD & TBD & TBD & TBD \\
+A5c & 完全动态图（邻接可学习，无共享底空间）                      & H2      & TBD & TBD & TBD & TBD \\
+A6  & 仅功能图（$\alpha=0$，无物理先验）                          & H2      & TBD & TBD & TBD & TBD \\
+A7  & GCN 替换 Nexus 关系聚合（单关系对称归一化邻接）             & H2      & TBD & TBD & TBD & TBD \\
+A8  & 去掉截面原型头（改用普通全连接 softmax）                    & H3      & TBD & TBD & TBD & TBD \\
+A9  & 去掉会话对齐（\texttt{level="none"}）                              & --      & TBD & TBD & TBD & TBD \\
+A10 & 单频带（8--30 Hz，$N_b=1$）                                 & H1      & TBD & TBD & TBD & TBD \\
+A11 & 去掉时间子窗口（$N_w=1$，整段 0.5--3.5 s）                  & H1      & TBD & TBD & TBD & TBD \\
+\midrule
+A12 & \textbf{普通动态连接统计 + 同一分类器（关键对照）}          & H1      & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+此外，损失项的两个权重单独作敏感性检查：$\lambda_1=0$（去掉原型损失）与
+$\lambda_2=0$（去掉底空间稳定性损失）的准确率分别为 TBD\% 与 TBD\%，
+相对完整模型变化 TBD 与 TBD 个百分点。这两行与 A8 的区别在于：A8 移除的是\textbf{结构}
+（原型头本身），而 $\lambda_1=0$ 移除的只是\textbf{约束}（保留原型头但不显式拉近同类样本
+与其命令原型）。若两者的降幅差异明显，说明截面头的收益来自结构与约束的不同部分。
+
+% ---------------------------------------------------------------------
+\subsection{跨会话结果的推广：跨数据集与跨采集系统}
+\label{sec:crossdataset}
+
+5.5 节的跨会话结论只在单一数据集、单一采集系统上成立。本节检验该结论能否推广到
+另外两套采集系统。表~\ref{tab:crossdataset} 给出三条迁移路径的结果。
+
+在 2a $\to$ Shin 路径上，RibNex-MI 的准确率为 TBD\%，较最强基线高 TBD 个百分点；
+在 Shin $\to$ HEFMI 健康组路径上为 TBD\%；在 HEFMI 健康组 $\to$ 患者组路径上为
+TBD\%（表~\ref{tab:crossdataset}）。从健康组迁移到患者组时，所有方法的准确率相对
+健康组内部结果变化 TBD 个百分点，其中 RibNex-MI 的相对下降为 TBD 个百分点。
+
+解读这张表需要三点克制。第一，三条路径的类别体系被统一压缩为左手/右手二分类，
+2a 的双脚与舌部类别在作为源域时被丢弃，因此该表的绝对数值与表~\ref{tab:main}
+的四分类结果不可比。第二，通道对齐只取电极名交集，交集之外的电极被丢弃；
+对 2a（22 通道）$\to$ Shin（30 通道）与 Shin $\to$ HEFMI（32 通道）这两步，
+实际参与建模的通道数分别为 TBD 与 TBD，信息损失不可忽略，
+这是跨数据集结果偏低的一个已知混杂因素（见 6.4 节）。第三，患者组的样本量小
+（20 例）且病灶位置、病程与运动功能水平差异大，本文\textbf{不}对患者组作任何按病灶
+分层的亚组分析，也\textbf{不}由该列数值推断任何临床结论。
+
+\begin{table*}[ht]
+\centering
+\caption{跨数据集与跨采集系统迁移结果（左手/右手二分类；零样本迁移，
+目标域标签不参与训练）。``通道数''为源域与目标域电极名交集的大小。
+2a 作为源域时只使用左手与右手两类。数值待回填。}
+\label{tab:crossdataset}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{2}{c}{\textbf{2a $\to$ Shin}} & \multicolumn{2}{c}{\textbf{Shin $\to$ HEFMI 健康}} & \multicolumn{2}{c}{\textbf{HEFMI 健康 $\to$ 患者}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+\textbf{方法} & \textbf{Acc.\ (\%)} & \textbf{Macro-F1} & \textbf{Acc.\ (\%)} & \textbf{Macro-F1} & \textbf{Acc.\ (\%)} & \textbf{Macro-F1} \\
+\midrule
+交集通道数（参考）        & \multicolumn{2}{c}{TBD} & \multicolumn{2}{c}{TBD} & \multicolumn{2}{c}{32} \\
+\midrule
+FBCSP                     & TBD & TBD & TBD & TBD & TBD & TBD \\
+Riemannian MDM            & TBD & TBD & TBD & TBD & TBD & TBD \\
+Tangent Space + LDA       & TBD & TBD & TBD & TBD & TBD & TBD \\
+EEGNet                    & TBD & TBD & TBD & TBD & TBD & TBD \\
+FBCNet                    & TBD & TBD & TBD & TBD & TBD & TBD \\
+ATCNet                    & TBD & TBD & TBD & TBD & TBD & TBD \\
+DGCNN                     & TBD & TBD & TBD & TBD & TBD & TBD \\
+NexusNet（原版）           & TBD & TBD & TBD & TBD & TBD & TBD \\
+动态连接统计 + 同一分类器  & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\textbf{RibNex-MI（完整）} & TBD & TBD & TBD & TBD & TBD & TBD \\
+RibNex-MI w/o 会话对齐     & TBD & TBD & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------------
+\subsection{跨被试泛化与少样本校准}
+\label{sec:loso_fewshot}
+
+\subsubsection*{跨被试留一}
+
+表~\ref{tab:loso} 给出 BCIC-IV-2a 上 LOSO 协议的逐被试结果。在完全无标定的跨被试
+设定下，RibNex-MI 的平均准确率为 TBD\%、$\kappa$ 为 TBD，较最强基线高 TBD 个
+百分点。与被试内跨会话结果（表~\ref{tab:main}）相比，所有方法的准确率下降
+TBD--TBD 个百分点，说明被试间差异仍大于会话间差异；RibNex-MI 的下降幅度为
+TBD 个百分点，在所比较方法中排第 TBD 位。若该幅度明显小于深度基线，可作为
+``共享底空间提供了跨被试可迁移的骨架''这一说法的一个（非唯一）支持证据；
+但需注意 LOSO 只有 9 折，折间方差大，单一协议不足以支撑强因果解释。
+
+\begin{table*}[ht]
+\centering
+\caption{BCIC-IV-2a 跨被试留一（LOSO）协议逐被试准确率（\%）。列标题
+``S$k$''表示留出第 $k$ 名被试作为测试集、其余 8 名被试训练。留出被试不参与黎曼均值、
+功能底图与标准化的拟合。$\kappa$ 列为 9 折平均 Cohen's $\kappa$。数值待回填。}
+\label{tab:loso}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccccccccc}
+\toprule
+\textbf{方法} & \textbf{S1} & \textbf{S2} & \textbf{S3} & \textbf{S4} &
+\textbf{S5} & \textbf{S6} & \textbf{S7} & \textbf{S8} & \textbf{S9} &
+\textbf{Mean$\pm$Std} & \textbf{$\kappa$} \\
+\midrule
+\multicolumn{12}{l}{\textit{第一组：传统 MI 解码}} \\
+CSP + LDA                 & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+CSP + SVM                 & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+FBCSP                     & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+Riemannian MDM            & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+Tangent Space + LDA       & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\multicolumn{12}{l}{\textit{第二组：深度 EEG 模型}} \\
+EEGNet                    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+ShallowConvNet            & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+FBCNet                    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+ATCNet                    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+EEG Conformer             & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\multicolumn{12}{l}{\textit{第三组：图模型}} \\
+GCN                       & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+DGCNN                     & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+BrainGNN                  & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+NexusNet（原版）           & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\multicolumn{12}{l}{\textit{第四组：几何表示与本文变体}} \\
+黎曼特征 + MLP             & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+黎曼特征 + GCN             & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+黎曼节点特征 + NexusNet    & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+纤维统计 + LDA             & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+动态连接统计 + 同一分类器   & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+\textbf{RibNex-MI（完整，本文）} & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsubsection*{少样本校准}
+
+表~\ref{tab:fewshot} 给出 0/5/10/20 shot 的结果。再次强调协议约定：校准试次取自
+目标被试的\textbf{第一个会话}，测试集为该被试的其余试次，两者\textbf{不共享任何试次}；
+0-shot 即标准 LOSO。
+
+RibNex-MI 在 0-shot 下为 TBD\%，加入每类 5 个校准试次后升至 TBD\%
+（提升 TBD 个百分点），10-shot 为 TBD\%，20-shot 为 TBD\%。
+若命令截面原型头如 H3 预期那样在低数据量下更有优势，则应观察到：
+(i) RibNex-MI 在 5-shot 处的提升幅度大于普通全连接分类头的变体（A8）；
+(ii) RibNex-MI 达到某一目标准确率所需的校准试次数少于基线。
+表~\ref{tab:fewshot} 的最后一行给出``达到 0-shot 下最强基线水平所需的 shot 数''，
+作为校准成本的直接度量。这两条判据是否成立由回填后的数值决定，本文在此不预设结论。
+
+\begin{table*}[ht]
+\centering
+\caption{少样本校准结果（BCIC-IV-2a，LOSO + 目标被试每类 $k$ 个校准试次，
+$k\in\{0,5,10,20\}$；准确率 \%，9 名被试 $\times$ 3 个随机种子的均值 $\pm$ 标准差）。
+校准试次取自目标被试第一个会话，与测试试次无重叠。最后一行为达到 0-shot 下最强基线
+水平所需的 shot 数（越小越好）。数值待回填。}
+\label{tab:fewshot}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{方法} & \textbf{0-shot} & \textbf{5-shot} & \textbf{10-shot} & \textbf{20-shot} \\
+\midrule
+FBCSP                        & TBD & TBD & TBD & TBD \\
+Tangent Space + LDA          & TBD & TBD & TBD & TBD \\
+EEGNet                       & TBD & TBD & TBD & TBD \\
+FBCNet                       & TBD & TBD & TBD & TBD \\
+ATCNet                       & TBD & TBD & TBD & TBD \\
+EEG Conformer                & TBD & TBD & TBD & TBD \\
+DGCNN                        & TBD & TBD & TBD & TBD \\
+NexusNet（原版）              & TBD & TBD & TBD & TBD \\
+纤维统计 + LDA                & TBD & TBD & TBD & TBD \\
+动态连接统计 + 同一分类器      & TBD & TBD & TBD & TBD \\
+RibNex-MI w/o 截面头（A8）    & TBD & TBD & TBD & TBD \\
+\midrule
+\textbf{RibNex-MI（完整）}    & TBD & TBD & TBD & TBD \\
+\midrule
+\multicolumn{5}{l}{\emph{达到 0-shot 最强基线水平所需 shot 数}} \\
+\textbf{RibNex-MI（完整）}    & \multicolumn{4}{c}{TBD} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------------
+\subsection{鲁棒性与计算效率}
+\label{sec:robust}
+
+\subsubsection*{鲁棒性}
+
+表~\ref{tab:robust} 给出六类测试侧扰动下的结果。所有扰动只作用于测试输入，模型权重、
+黎曼参考均值与功能底图均保持主协议下的取值不变。设置该实验的动机是实用性：
+真实佩戴中电极脱落、导联噪声、佩戴位置偏移与线索时间抖动都会出现，
+而``在干净数据上高、在退化数据上崩''的模型没有部署价值。
+
+在删除 10\%/30\%/50\% 通道时，RibNex-MI 的准确率相对无扰动设置变化
+TBD/TBD/TBD 个百分点；在重复佩戴空间偏差（随机空间混合矩阵）下变化 TBD 个百分点。
+若共享底空间确实起到``骨架''作用，则通道删除下的降幅应小于不使用图结构的基线
+（因为缺失节点的信息可经由 $A_0$ 的邻域关系部分补偿）；该预期是否成立由回填后的
+数值判定。需要说明的是，通道删除的实现方式是把对应行列置零后重新正则化协方差，
+这与真实电极脱落（阻抗上升、引入低频漂移）并不完全等价，因此该实验只是真实退化的
+一个近似。
+
+\begin{table*}[ht]
+\centering
+\caption{测试侧扰动下的鲁棒性（BCIC-IV-2a 被试内跨会话协议；准确率 \%）。
+扰动只作用于测试输入，模型与所有拟合量不变。$\Delta$ 为相对无扰动设置的变化
+（百分点）。数值待回填。}
+\label{tab:robust}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{扰动设置} & \textbf{RibNex-MI} & \textbf{$\Delta$} & \textbf{最强深度基线} & \textbf{NexusNet} \\
+\midrule
+无扰动（参考）              & TBD & --  & TBD & TBD \\
+\midrule
+随机删除 10\% 通道          & TBD & TBD & TBD & TBD \\
+随机删除 30\% 通道          & TBD & TBD & TBD & TBD \\
+随机删除 50\% 通道          & TBD & TBD & TBD & TBD \\
+\midrule
+加性高斯噪声（SNR 20 dB）   & TBD & TBD & TBD & TBD \\
+加性高斯噪声（SNR 10 dB）   & TBD & TBD & TBD & TBD \\
+加性高斯噪声（SNR 5 dB）    & TBD & TBD & TBD & TBD \\
+\midrule
+时间窗偏移 $\pm0.25$ s      & TBD & TBD & TBD & TBD \\
+时间窗偏移 $\pm0.50$ s      & TBD & TBD & TBD & TBD \\
+\midrule
+功能底图扰动（10\% 边）      & TBD & TBD & TBD & TBD \\
+功能底图扰动（30\% 边）      & TBD & TBD & TBD & TBD \\
+\midrule
+电极数降至 16               & TBD & TBD & TBD & TBD \\
+电极数降至 10（运动区为主）  & TBD & TBD & TBD & TBD \\
+\midrule
+重复佩戴空间偏差（随机混合） & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsubsection*{计算效率}
+
+表~\ref{tab:efficiency} 给出参数量、FLOPs、单试次推理时间与峰值内存。
+参数量与 FLOPs 由 \texttt{count\_params} 与 \texttt{estimate\_flops} 自实现统计（不依赖第三方
+计数库），推理时间由 \texttt{measure\_latency} 在 100 次重复上测量并报告中位数。
+RibNex-MI 的参数量为 TBD K、FLOPs 为 TBD M、单试次推理时间为 TBD ms。
+
+需要单独说明\textbf{预处理开销}：RibNex-MI 的输入是节点纤维张量，其构造包含滤波器组、
+子窗切分、协方差估计、会话重心化与切空间映射，这部分开销不体现在网络 FLOPs 中，
+但在端到端时延里不可忽略。因此表~\ref{tab:efficiency} 单列``预处理''一列，
+并以``预处理 + 网络''之和作为端到端时延的估计。任何只比较网络 FLOPs 的效率主张
+都会低估本文方法的实际成本，这一点在 6.4 节列为局限性。
+
+\begin{table*}[ht]
+\centering
+\caption{计算效率对比（BCIC-IV-2a，22 通道输入，单试次批大小 1，CPU：TBD）。
+参数量与 FLOPs 由自实现统计给出；时延为 100 次重复的中位数。$^\dagger$ 原文报告值
+\cite{nexusnet2025}，非本文实测，划分协议与输入配置可能不同，不与本行其他列混用。
+数值待回填。}
+\label{tab:efficiency}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{模型} & \textbf{参数 (K)} & \textbf{FLOPs (M)} & \textbf{预处理 (ms)} & \textbf{网络 (ms)} & \textbf{峰值内存 (MB)} \\
+\midrule
+CSP + LDA                 & TBD & TBD & TBD & TBD & TBD \\
+FBCSP                     & TBD & TBD & TBD & TBD & TBD \\
+Riemannian MDM            & --  & TBD & TBD & TBD & TBD \\
+Tangent Space + LDA       & TBD & TBD & TBD & TBD & TBD \\
+\midrule
+EEGNet                    & TBD & TBD & --  & TBD & TBD \\
+ShallowConvNet            & TBD & TBD & --  & TBD & TBD \\
+FBCNet                    & TBD & TBD & TBD & TBD & TBD \\
+ATCNet                    & TBD & TBD & --  & TBD & TBD \\
+EEG Conformer             & TBD & TBD & --  & TBD & TBD \\
+\midrule
+GCN                       & TBD & TBD & TBD & TBD & TBD \\
+DGCNN                     & TBD & TBD & --  & TBD & TBD \\
+BrainGNN                  & TBD & TBD & TBD & TBD & TBD \\
+NexusNet（原版，本文复现） & TBD & TBD & --  & TBD & TBD \\
+NexusNet（原文报告）$^\dagger$ & 3.44 & 0.88 & -- & -- & -- \\
+\midrule
+RibNex-MI（stat 编码器）   & TBD & TBD & TBD & TBD & TBD \\
+\textbf{RibNex-MI（TCN 编码器）} & TBD & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------------
+\subsection{可解释性与可视化}
+\label{sec:interp}
+
+本节明确界定本文可解释性的\textbf{范围}：我们展示的是``模型使用了哪些结构''，
+而不是``运动想象的神经因果机制''。具体给出四类可视化，分为两张图。
+
+图~\ref{fig:interp} 展示底空间侧的三项内容。
+(a) \textbf{学到的共享底图 $A_0$ 与四种 Nexus 关系热图}：并排给出
+$A_{\mathrm{physical}}$、$A_{\mathrm{functional}}$、混合后的 $A_0$，
+以及由 $A_0$ 导出的 spatial、route、neighbor 三个 $N\times N$ 关系矩阵，
+用于验证四种关系确实是\textbf{结构上不同的算子}（而不是四个参数不同的线性层）——
+若它们的矩阵形态与作用邻域高度雷同，则``四种关系''的说法应当收回。
+(b) \textbf{节点中心性分布}：把 centrality 向量映射到头皮位置，检查高中心性节点是否落在
+感觉运动区（C3/Cz/C4 及其邻域）。需要注意相干性对容积传导敏感~\cite{nolte2004}，
+高中心性也可能由参考电极或空间平滑造成，因此该图只作描述性证据。
+(c) \textbf{关系聚合权重的类别无关性检查}：底空间在设计上应对所有命令共享，
+因此按类别分别统计聚合权重后，其差异应显著小于截面侧的差异；该对比是
+``底空间共享 + 截面区分''这一设计的自洽性检验。
+
+图~\ref{fig:proto} 展示截面侧的两项内容。
+(a) \textbf{命令原型在嵌入空间的分布}：把试次表示 $z$ 与四个命令原型 $p_c$ 一起做二维
+投影，观察原型是否位于对应类别的样本云中心，以及跨会话时样本云与原型的相对位移；
+若会话 2 的样本云整体偏离而原型不动，则说明会话对齐仍不充分，这与
+表~\ref{tab:ablation} 的 A9 行互为佐证。
+(b) \textbf{纤维统计量的类别差异}：对 \texttt{FIBER\_STAT\_NAMES} 中每个手工统计量（均值、
+标准差、相邻窗欧氏形变、相邻窗相关性、线性趋势斜率、三分位数），
+按电极与类别统计其分布差异（效应量），给出``哪些纤维读数在类别间可分''。
+该图是纤维张量``携带判别信息''的直接证据，且与 A12（普通动态连接统计）的对比
+共同界定这些信息是否为几何构造所特有。
+
+上述可视化只在\textbf{训练折}上拟合、在测试折上展示，不因可视化需要而使用测试标签。
+两张图的具体绘制规格（子图布局、颜色映射、坐标轴、数据来源脚本）见
+\texttt{paper/TABLE\_INDEX.md} 的``图规格''一节。
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/Fig3_interpretability.pdf}
+\caption{底空间侧的可解释性可视化。(a) $A_{\mathrm{physical}}$、
+$A_{\mathrm{functional}}$、混合底图 $A_0$ 与由 $A_0$ 导出的 spatial / route /
+neighbor 三种关系热图（均为 $22\times22$，只用训练折数据构建）；
+(b) 节点中心性在头皮坐标上的分布；(c) 按命令类别分别统计的关系聚合权重对比，
+用于检验底空间的类别无关性。全部子图只用训练折拟合。相干性对容积传导敏感，
+本图仅作描述性证据，不作解剖连接的推断。}
+\label{fig:interp}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/Fig4_section_prototypes.pdf}
+\caption{命令截面侧的可视化。(a) 试次表示 $z$ 与四个命令原型 $p_c$ 的二维投影，
+分别按类别与按会话着色，用于观察跨会话时样本云相对原型的位移；
+(b) 各纤维统计量（\texttt{FIBER\_STAT\_NAMES}）在类别间的差异效应量，按电极 $\times$
+统计量排列的热图，用于说明哪些纤维读数携带判别信息。降维投影只用训练折拟合。}
+\label{fig:proto}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\subsection{气动手套概念验证}
+\label{sec:glove}
+
+为说明解码结果可以驱动外部执行器，我们实现了一个最小闭环演示
+（\texttt{scripts/50\_run\_glove\_demo.py}）：模型在线输出左手/右手运动想象的判决，
+判决经串口下发到一只气动手套；无硬件时脚本以 \texttt{--dry-run} 模式运行，输出完整的
+时序日志。
+
+必须首先声明控制映射的性质：\textbf{``左手运动想象 $\to$ 手套张开、右手运动想象 $\to$
+手套闭合''是一个任意选定的控制指令映射，不代表左手运动想象在生理上等价于手套张开，
+也不代表该映射比相反映射更符合运动皮层的功能组织。}该映射可以任意互换而不影响
+解码算法本身；把它换成``左手 $\to$ 闭合''只需修改一行配置。选择这一映射的唯一理由
+是演示中两个指令易于目视区分。脚本 header 与运行日志会显式打印这段声明。
+
+同样必须声明证据等级：\textbf{本演示不构成任何临床康复有效性证据。}它只验证
+``解码输出可以被转成执行器指令并按预期时序触发''这一工程链路，既没有康复训练
+方案，也没有对照组、随机化、盲法与功能量表评估，因此不能支持任何关于运动功能
+恢复的主张（临床有效性所需的证据等级见~\cite{cervera2018,biasiucci2018}）。
+气动手套也\textbf{不是}本文算法成立的必要条件：第 5.5--5.9 节的全部结论均在公开数据集
+上独立成立，移除本节不影响任何其他结论。手套硬件形态参照现有软体康复手套
+设计~\cite{polygerinos2015}。
+
+演示的量化指标（判决到气动动作的端到端时延、指令成功触发率、连续运行时的漂移）
+均为 TBD：这些数字必须在实际硬件上测量后填写，本文不给出任何未经测量的时延数值。
+\texttt{--dry-run} 模式下打印的时序只反映软件路径，不包含气路充放气的物理延迟，
+因此不能作为端到端时延的替代。
+
+% =====================================================================
+\section{讨论}
+\label{sec:discussion}
+
+\subsection{纤维丛类比的实际含义与不严格之处}
+\label{sec:bundle-meaning}
+
+本文用``底空间--纤维--截面''组织模型，需要如实界定这一类比的边界。
+
+\textbf{本文实际构造的对象。}底空间是一个\textbf{有限图} $\mathcal{B}=(V,E,A_0)$，
+$|V|=N$ 为电极数；每个节点上挂着一个\textbf{有限维向量序列}
+$F_{i,n}\in\mathbb{R}^{S\times N}$，由切空间对称矩阵的对应行给出；
+``截面''被实现为每个命令类别 $c$ 在嵌入空间中的一个原型 $p_c$ 与一族
+从节点嵌入到试次表示的聚合映射。约束项 $\mathcal{L}_{\mathrm{proto}}$ 与
+$\mathcal{L}_{\mathrm{base}}$ 分别对截面与底空间施加显式正则。
+
+\textbf{不严格之处（三点）。}第一，$A_0$ 固定时底空间是有限图而非光滑流形，
+没有切丛、没有可微结构，纤维丛定义中要求的局部平凡化与转移函数在这里都不存在
+严格对应物~\cite{steenrod1951}。第二，本文\textbf{没有}构造联络或平行输运，
+因此也没有严格意义上的主丛~\cite{kobayashi1963}；节点间的信息传递由学习到的关系
+算子完成，它不满足联络所要求的相容性条件。第三，各节点纤维的``纤维空间''维度虽然
+相同（都是 $\mathbb{R}^{S\times N}$），但它们并非通过群作用相互等同，
+因此``同一纤维空间''只是维度上的一致，不是结构群意义上的一致。
+
+\textbf{因此，本文的正确表述是：}纤维丛是一个\textbf{组织原则}——它规定了``什么信息挂在
+局部、什么信息在全局共享、什么信息按命令区分''这三层分工，并由此导出具体的张量
+形状约定（节点保持而非全局向量化）与损失设计（底空间稳定 + 截面区分）。
+本文\textbf{不}主张构造了严格的（主）纤维丛，也不主张任何来自纤维丛理论的定理可以直接
+套用到本模型上。这一定位与几何深度学习中对离散化几何结构的处理方式一致——
+把连续几何作为设计约束的来源，而把实际对象诚实地描述为离散近似
+~\cite{bronstein2021,cohen2019,weiler2021coordinate}。
+
+更贴近本文实际对象的形式化工具是图上的\textbf{层}（sheaf）：层把向量空间附着在图的
+节点上、把线性映射附着在边上，不需要光滑结构，因此比纤维丛更适合描述``有限图 + 节点
+向量空间 + 关系算子''这一构型~\cite{bodnar2022sheaf}。本文的节点纤维与关系算子在
+结构上与层接近，但我们并未要求关系算子满足层同态的相容性条件（也未验证它们是否满足），
+因此同样不主张构造了层结构。若后续把相容性作为显式约束加入损失，本文的几何叙述才可能
+从类比升级为形式化陈述。
+
+\textbf{这个类比的可检验后果是什么？}它至少产生两条可以被证伪的预测：
+(i) 节点保持的纤维应优于把同一全局向量复制给所有节点（表~\ref{tab:ablation} A3）；
+(ii) 命令区分应主要发生在截面侧而不是底空间侧（图~\ref{fig:interp}(c)
+与表~\ref{tab:ablation} A8）。若这两条都不成立，则该组织原则虽然可以作为叙述方式，
+但不构成有效的建模约束，本文的贡献应改为工程性的而非几何性的。这也是我们把
+A12（普通动态连接统计 + 同一分类器）设为关键对照的原因：它是对``纤维丛只是重命名''
+这一质疑的直接回答，而回答的方向完全由回填后的数值决定。
+
+\subsection{脑区高阶关系的可能解释与解释边界}
+\label{sec:neuro}
+
+若表~\ref{tab:ablation} 中 A7（GCN 替换 Nexus）与 A5/A6（单一底图）显著低于完整
+模型，则说明多关系聚合确实带来增益，此时可以给出如下\textbf{假设性}神经生理解读。
+
+spatial 关系刻画基于电极权重的直接耦合，对应感觉运动区内部的局部同步：
+运动想象引起的 $\mu$/$\beta$ 频段 ERD 在 C3/Cz/C4 附近的空间分布是该关系最可能
+利用的信号~\cite{pfurtscheller1999,pfurtscheller2001}。route 关系由 $A_0$ 的最短
+路径导出~\cite{floyd1962}，刻画非直接相邻电极之间需要经过中介节点的间接影响，
+在功能上可对应额顶网络对感觉运动区的调制通路；neighbor 关系是对称归一化的局部
+邻域，作用是平滑与去噪；centrality 则给出节点的全局重要性权重~\cite{newman2010}，
+在功能上可理解为``哪些电极是本任务的枢纽''。四种关系并置在形式上对应多关系图卷积
+~\cite{schlichtkrull2018}，其价值在于它们的作用邻域
+不同——若只保留其中一种（等价于普通 GCN），模型就只能在单一尺度上聚合信息，
+这与运动想象同时涉及局部去同步与跨区协同的现象不符~\cite{feng2019}。
+
+\textbf{解释边界必须写清三点。}第一，本文的功能连接由电极层面的相干性估计，
+而电极层面的连接受容积传导与共同参考的强烈影响，两个电极高相干并不意味着底层皮层
+区域存在真实交互~\cite{nolte2004,bastos2016}；本文\textbf{不}做源定位，因此所有关于
+``脑区''的说法严格地说都是关于``电极及其邻域''的说法。第二，$A_0$ 只用训练数据
+构建，且在跨被试协议下由多名被试平均得到，因此它反映的是群体层面的共性骨架，
+不能用于个体的功能连接推断。第三，即使多关系聚合带来了性能增益，这也只说明这些
+关系\textbf{对分类有用}，不说明它们\textbf{在生理上真实存在}；建立后者需要源空间分析、
+与结构影像的对照，甚至干预实验，均超出本文范围。
+
+关于逐被试差异：若某些被试（表~\ref{tab:main}）的准确率显著低于群体水平，
+一种常见的解释是``BCI 文盲''现象与运动想象策略的个体差异~\cite{saha2020}；
+但在本文的数据条件下我们无法区分这与信噪比、电极阻抗、疲劳等采集因素的贡献，
+因此只作现象描述，不给出机制归因。
+
+\subsection{临床适用边界}
+\label{sec:clinical}
+
+BCI 的经典定义要求系统提供一条不依赖外周神经与肌肉的通信或控制通路~\cite{wolpaw2002bci}；
+本文使用了脑出血患者的 EEG 数据，因此必须格外明确适用边界。
+
+\textbf{患者数据的角色是外部验证，不是疗效评估。}HEFMI-ICH 的患者组在本文中只用于
+回答一个技术问题：一个在健康被试上训练的解码器，迁移到病理脑信号上时性能如何
+变化（表~\ref{tab:crossdataset} 第三列）。本文\textbf{不}声称任何康复效果，\textbf{不}声称
+本方法可用于临床诊断或分级，\textbf{不}对患者的运动功能预后作任何预测。判断一个
+BCI 干预是否具有康复价值，需要随机对照试验、标准化功能量表、足够的样本量与随访
+期~\cite{cervera2018,biasiucci2018}；本文的证据类型（离线解码准确率）与这些要求
+之间存在若干个证据等级的差距。
+
+\textbf{样本量与异质性的限制。}患者组共 20 例，病灶位置、出血量、病程阶段与残余运动
+功能均存在显著差异，而本文没有这些变量的分层分析能力。因此表~\ref{tab:crossdataset}
+中患者组的数值应被读作``在这 20 例上的观察''，而不是``在脑出血人群上的性能''。
+本文也刻意不做按病灶侧、按 Fugl-Meyer 分级等亚组比较——在 20 例上做亚组划分会得到
+每组个位数的样本，其结论不可靠。
+
+\textbf{临床部署还缺什么。}至少包括：在线（而非离线回放）验证、单试次因果处理下的性能
+（本文的会话重心化是 transductive 的，见 5.2 与 6.4）、长期重复佩戴的稳定性、
+安全性评估、以及针对患侧的非对称任务设计（患者可能无法完成对称的双侧运动想象）。
+在这些条件满足之前，本文的方法应被定位为\textbf{离线解码算法研究}，
+5.11 节的手套演示只是工程链路的可行性说明。
+
+\subsection{局限性与未来工作}
+\label{sec:limitations}
+
+\begin{enumerate}
+\item \textbf{会话对齐的 transductive 假设。}会话重心化需要在推理前获得目标会话的
+一批无标注试次以估计黎曼均值。这在``标定后使用''的场景中可以满足，但\textbf{不}满足
+严格的在线单试次因果处理要求（第一个试次到来时还没有该会话的均值）。
+表~\ref{tab:ablation} A9 行给出关闭该模块的代价，是评估这一假设重要性的定量依据。
+未来工作应引入在线增量更新的黎曼均值，并报告``前 $k$ 个试次''区间内的性能曲线。
+
+\item \textbf{EEG-only。}本篇不使用 fNIRS，尽管 Shin hBCI 与 HEFMI-ICH 都提供了
+同步的近红外数据。这是有意的范围限制：先把 EEG 上的几何建模问题说清楚，
+再考虑多模态。因此本文不能回答``纤维丛组织原则是否能自然扩展到 EEG--fNIRS
+双模态''这一问题；把 fNIRS 通道当作额外节点接入同一底空间是一个自然但未经验证的
+方向。
+
+\item \textbf{通道映射损失。}跨数据集实验只取电极名交集，交集外的通道被丢弃
+（表~\ref{tab:crossdataset}）。这既低估了目标数据集的可用信息，也使不同迁移路径的
+结果不可互相比较。基于电极空间坐标的插值或图上重采样可以缓解该问题，本文未实现。
+
+\item \textbf{未纳入的几何深度学习基线。}本文的基线覆盖了传统黎曼方法、通用深度模型与
+图模型，但\textbf{未包含 SPD 流形上端到端训练的深度网络}，例如
+Tensor-CSPNet~\cite{ju2022tensorcspnet} 与 TSMNet~\cite{kobler2022tsmnet}；后者用
+SPD 域特定批归一化处理跨会话/跨被试偏移，其目标与本文 4.4 节的会话重心化高度重叠。
+这两类方法与本文最具可比性，缺少该对比是当前实验体系的一个明确缺口，应在后续补齐，
+并使用与表~\ref{tab:main} 完全相同的协议。
+
+\item \textbf{数据规模与被试数。}BCIC-IV-2a 只有 9 名被试，Wilcoxon 配对检验在
+$n=9$ 下功效有限；``未达显著''不等于``无差异''。所有跨方法排序都应视为在该样本量
+下的观察，需要在更多被试上重复。
+
+\item \textbf{合成数据的定位。}代码库支持在数据缺失时用合成运动想象数据跑通流程，
+但\textbf{合成数据不能替代真实数据得出任何结论}：合成信号的协方差结构由生成过程直接
+决定，因此黎曼方法在其上的表现是构造性的、不具外推价值。本文所有报告结果均来自
+真实数据，合成数据只用于测试。
+
+\item \textbf{预处理开销未计入常规效率指标。}纤维张量的构造（滤波器组、协方差、
+黎曼对齐、切空间映射）不体现在网络 FLOPs 中。表~\ref{tab:efficiency} 单列预处理
+时间正是为此；只看网络参数量会高估本方法的轻量程度。
+
+\item \textbf{几何类比的不严格性。}见 6.1 节：本文没有构造联络或严格主丛，
+纤维丛在此是组织原则而非数学对象。若消融显示节点保持与截面结构均无增益，
+则应放弃该叙述框架，保留具体的工程组件。
+
+\item \textbf{手套演示的证据等级。}5.11 节只验证工程链路，不构成临床证据，
+且其量化指标（时延、成功率）仍为 TBD，需在实际硬件上测量。
+
+\item \textbf{未探索的设计维度。}本篇刻意不引入脉冲神经网络、Transformer 主干与
+专家路由机制——同时堆入多个正交的新组件会使消融无法归因。这些方向留待后续，
+但需要以本篇的协议与消融体系为基准逐一验证，而不是打包引入。
+\end{enumerate}
+
+% =====================================================================
+\section{结论}
+\label{sec:conclusion}
+
+本文提出 RibNex-MI，一种以纤维丛为组织原则的运动想象 EEG 解码方法。
+其核心设计是三层分工：以共享的脑功能连接图作为\textbf{底空间}（由物理邻接与训练集功能
+连接混合得到，只用训练数据构建）；以每个电极在多频带、多时间子窗下的黎曼切空间
+表示的对应行作为该节点的\textbf{局部纤维}，从而在引入 SPD 几何的同时避免把同一个全局
+向量复制给所有电极；以不同运动想象命令在底空间上的\textbf{全局截面}（命令原型）替代
+普通全连接分类头，并配以原型损失与底空间稳定性损失。方法层面的形式化、张量形状
+约定与复杂度分析见第 3--4 章。
+
+评估方面，本文以\textbf{被试内跨会话}（会话 1 训练 / 会话 2 测试）作为主协议，
+明确不使用随机划分作为主结果，并把所有标准化、黎曼参考均值、功能连接底图与特征
+选择严格限制在训练数据上拟合。在此基础上，本文在 BCIC-IV-2a、Shin hBCI 与
+HEFMI-ICH（仅 EEG 部分）三个公开数据集上，与四组共 19 个基线作统一协议下的比较，
+并给出覆盖 12 项消融与 1 个关键对照的消融体系。该关键对照——用普通动态连接统计
+替换纤维张量而保持下游结构不变——是本文对``几何结构是否只是重命名''这一质疑的
+直接回答，其结果决定本文几何主张的强度。定量结果、统计检验与效率对比列于
+表~\ref{tab:main}--\ref{tab:efficiency}，具体数值待实验完成后回填（本文正文中
+标记为 TBD 的位置）。
+
+本文同时明确了三条边界。其一，纤维丛在本文中是组织原则而非严格的数学对象：
+底空间是有限图，本文未构造联络或主丛（6.1 节）。其二，会话重心化依赖 transductive
+的无标注对齐假设，尚不满足严格在线单试次处理的要求（6.4 节）。其三，脑出血患者
+数据仅用作外部技术验证，气动手套演示仅验证工程链路；本文不声称任何临床康复效果，
+其中的控制指令映射（左手运动想象 $\to$ 手套张开）是任意选定的，不代表生理等价性
+（5.11、6.3 节）。后续工作将围绕在线增量对齐、基于电极坐标的跨数据集通道重采样，
+以及在更多被试上的重复验证展开。
+
+% =====================================================================
+\begin{thebibliography}{99}
+
+% ---------- A. 数据集锚点 ----------
+\bibitem{brunner2008}
+Brunner, Clemens, Robert Leeb, Gernot R. Müller-Putz, Alois Schlögl, and Gert
+Pfurtscheller. 2008. ``BCI Competition 2008 -- Graz Data Set A.'' Technical
+description, Institute for Knowledge Discovery, Graz University of Technology.
+\url{https://www.bbci.de/competition/iv/}
+
+\bibitem{bcicomp4}
+Berlin Brain-Computer Interface. 2008. ``BCI Competition IV.'' Competition website.
+\url{https://www.bbci.de/competition/iv/}
+
+\bibitem{tangermann2012}
+Tangermann, Michael, and others. 2012. ``Review of the BCI Competition IV.''
+\emph{Frontiers in Neuroscience} 6: 55.
+
+\bibitem{shin2017}
+Shin, Jaeyoung, Alexander von Lühmann, Benjamin Blankertz, Do-Won Kim, Jichai
+Jeong, Han-Jeong Hwang, and Klaus-Robert Müller. 2017. ``Open Access Dataset for
+EEG+NIRS Single-Trial Classification.'' \emph{IEEE Transactions on Neural Systems
+and Rehabilitation Engineering} 25 (10): 1735--45.
+
+\bibitem{hefmi2025}
+HEFMI-ICH Dataset. 2025. ``A Hybrid EEG--fNIRS Motor Imagery Dataset of Healthy
+Participants and Patients with Intracerebral Hemorrhage.'' \emph{Scientific Data}.
+doi: 10.1038/s41597-025-06100-7.
+% TODO: verify —— 作者列表、卷号与文章号待按正式版核对（DOI 已知）
+
+% ---------- B. 直接对标方法 ----------
+\bibitem{nexusnet2025}
+NexusNet. 2025. ``NexusNet: A Lightweight Nexus Relation Fusion Network for
+EEG-Based Motor Imagery Decoding.'' Preprint, ResearchGate 392346150.
+% TODO: verify —— 作者、正式发表出处与年份待核；原文报告 BCIC-IV-2a 约 78.78\%
+% 准确率、约 3.44K 参数、约 0.88M FLOPs，本文引用时均标注为"原文报告"
+
+% ---------- C. 传统 MI 解码 ----------
+\bibitem{wolpaw2002bci}
+Wolpaw, Jonathan R., Niels Birbaumer, Dennis J. McFarland, Gert Pfurtscheller, and
+Theresa M. Vaughan. 2002. ``Brain--Computer Interfaces for Communication and
+Control.'' \emph{Clinical Neurophysiology} 113 (6): 767--91.
+
+\bibitem{ramoser2000}
+Ramoser, Herbert, Johannes Müller-Gerking, and Gert Pfurtscheller. 2000.
+``Optimal Spatial Filtering of Single Trial EEG During Imagined Hand Movement.''
+\emph{IEEE Transactions on Rehabilitation Engineering} 8 (4): 441--46.
+
+\bibitem{blankertz2008}
+Blankertz, Benjamin, Ryota Tomioka, Steven Lemm, Motoaki Kawanabe, and
+Klaus-Robert Müller. 2008. ``Optimizing Spatial Filters for Robust EEG
+Single-Trial Analysis.'' \emph{IEEE Signal Processing Magazine} 25 (1): 41--56.
+
+\bibitem{ang2008}
+Ang, Kai Keng, Zheng Yang Chin, Haihong Zhang, and Cuntai Guan. 2008. ``Filter
+Bank Common Spatial Pattern (FBCSP) in Brain-Computer Interface.'' In \emph{Proc.\
+International Joint Conference on Neural Networks (IJCNN)}, 2390--97.
+
+\bibitem{ang2012}
+Ang, Kai Keng, Zheng Yang Chin, Chuanchu Wang, Cuntai Guan, and Haihong Zhang.
+2012. ``Filter Bank Common Spatial Pattern Algorithm on BCI Competition IV
+Datasets 2a and 2b.'' \emph{Frontiers in Neuroscience} 6: 39.
+
+\bibitem{lotte2018}
+Lotte, Fabien, and others. 2018. ``A Review of Classification Algorithms for
+EEG-Based Brain--Computer Interfaces: A 10 Year Update.'' \emph{Journal of Neural
+Engineering} 15 (3): 031005.
+
+% ---------- D. 黎曼几何与 SPD ----------
+\bibitem{barachant2012}
+Barachant, Alexandre, Stéphane Bonnet, Marco Congedo, and Christian Jutten. 2012.
+``Multiclass Brain--Computer Interface Classification by Riemannian Geometry.''
+\emph{IEEE Transactions on Biomedical Engineering} 59 (4): 920--28.
+
+\bibitem{barachant2013}
+Barachant, Alexandre, Stéphane Bonnet, Marco Congedo, and Christian Jutten. 2013.
+``Classification of Covariance Matrices Using a Riemannian-Based Kernel for BCI
+Applications.'' \emph{Neurocomputing} 112: 172--78.
+
+\bibitem{congedo2017}
+Congedo, Marco, Alexandre Barachant, and Rajendra Bhatia. 2017. ``Riemannian
+Geometry for EEG-Based Brain-Computer Interfaces: A Primer and a Review.''
+\emph{Brain-Computer Interfaces} 4 (3): 155--74.
+
+\bibitem{yger2017}
+Yger, Florian, Maxime Berar, and Fabien Lotte. 2017. ``Riemannian Approaches in
+Brain-Computer Interfaces: A Review.'' \emph{IEEE Transactions on Neural Systems
+and Rehabilitation Engineering} 25 (10): 1753--62.
+
+\bibitem{moakher2005}
+Moakher, Maher. 2005. ``A Differential Geometric Approach to the Geometric Mean of
+Symmetric Positive-Definite Matrices.'' \emph{SIAM Journal on Matrix Analysis and
+Applications} 26 (3): 735--47.
+
+\bibitem{pennec2006}
+Pennec, Xavier, Pierre Fillard, and Nicholas Ayache. 2006. ``A Riemannian
+Framework for Tensor Computing.'' \emph{International Journal of Computer Vision}
+66 (1): 41--66.
+
+\bibitem{karcher1977}
+Karcher, Hermann. 1977. ``Riemannian Center of Mass and Mollifier Smoothing.''
+\emph{Communications on Pure and Applied Mathematics} 30 (5): 509--41.
+
+\bibitem{huang2017}
+Huang, Zhiwu, and Luc Van Gool. 2017. ``A Riemannian Network for SPD Matrix
+Learning.'' In \emph{Proc.\ AAAI Conference on Artificial Intelligence}, 2036--42.
+
+\bibitem{brooks2019}
+Brooks, Daniel, Olivier Schwander, Frédéric Barbaresco, Jean-Yves Schneider, and
+Matthieu Cord. 2019. ``Riemannian Batch Normalization for SPD Neural Networks.''
+In \emph{Proc.\ NeurIPS}.
+
+\bibitem{ju2022tensorcspnet}
+Ju, Ce, and Cuntai Guan. 2022. ``Tensor-CSPNet: A Novel Geometric Deep Learning
+Framework for Motor Imagery Classification.'' \emph{IEEE Transactions on Neural
+Networks and Learning Systems}.
+% TODO: verify —— 正式卷期与页码待核（2022 年为早期访问版本）
+
+\bibitem{kobler2022tsmnet}
+Kobler, Reinmar J., Jun-ichiro Hirayama, Qibin Zhao, and Motoaki Kawanabe. 2022.
+``SPD Domain-Specific Batch Normalization to Crack Interpretable Unsupervised
+Domain Adaptation in EEG.'' In \emph{Proc.\ NeurIPS}.
+% TODO: verify —— 会议论文集页码待核
+
+\bibitem{chen2010}
+Chen, Yilun, Ami Wiesel, Yonina C. Eldar, and Alfred O. Hero. 2010. ``Shrinkage
+Algorithms for MMSE Covariance Estimation.'' \emph{IEEE Transactions on Signal
+Processing} 58 (10): 5016--29.
+
+% ---------- E. 深度 EEG 解码 ----------
+\bibitem{lawhern2018}
+Lawhern, Vernon J., Amelia J. Solon, Nicholas R. Waytowich, Stephen M. Gordon,
+Chou P. Hung, and Brent J. Lance. 2018. ``EEGNet: A Compact Convolutional Neural
+Network for EEG-Based Brain--Computer Interfaces.'' \emph{Journal of Neural
+Engineering} 15 (5): 056013.
+
+\bibitem{schirrmeister2017}
+Schirrmeister, Robin Tibor, and others. 2017. ``Deep Learning with Convolutional
+Neural Networks for EEG Decoding and Visualization.'' \emph{Human Brain Mapping}
+38 (11): 5391--5420.
+
+\bibitem{mane2021}
+Mane, Ravikiran, Effie Chew, Karen Chua, Kai Keng Ang, Neethu Robinson, A. P.
+Vinod, Seong-Whan Lee, and Cuntai Guan. 2021. ``FBCNet: A Multi-View
+Convolutional Neural Network for Brain-Computer Interface.'' Preprint,
+arXiv:2104.01233.
+% TODO: verify —— 是否已有正式发表版本
+
+\bibitem{altaheri2023}
+Altaheri, Hamdi, Ghulam Muhammad, and Mansour Alsulaiman. 2023.
+``Physics-Informed Attention Temporal Convolutional Network for EEG-Based Motor
+Imagery Classification.'' \emph{IEEE Transactions on Industrial Informatics}
+19 (2): 2249--58.
+
+\bibitem{song2023}
+Song, Yonghao, Qingqing Zheng, Bingchuan Liu, and Xiaorong Gao. 2023. ``EEG
+Conformer: Convolutional Transformer for EEG Decoding and Visualization.''
+\emph{IEEE Transactions on Neural Systems and Rehabilitation Engineering} 31:
+710--19.
+
+\bibitem{roy2019}
+Roy, Yannick, Hubert Banville, Isabela Albuquerque, Alexandre Gramfort, Tiago H.
+Falk, and Jocelyn Faubert. 2019. ``Deep Learning-Based Electroencephalography
+Analysis: A Systematic Review.'' \emph{Journal of Neural Engineering} 16 (5):
+051001.
+
+\bibitem{craik2019}
+Craik, Alexander, Yongtian He, and Jose L. Contreras-Vidal. 2019. ``Deep Learning
+for Electroencephalogram (EEG) Classification Tasks: A Review.'' \emph{Journal of
+Neural Engineering} 16 (3): 031001.
+
+% ---------- F. 图神经网络与高阶关系 ----------
+\bibitem{kipf2017}
+Kipf, Thomas N., and Max Welling. 2017. ``Semi-Supervised Classification with
+Graph Convolutional Networks.'' In \emph{Proc.\ International Conference on
+Learning Representations (ICLR)}.
+
+\bibitem{defferrard2016}
+Defferrard, Michaël, Xavier Bresson, and Pierre Vandergheynst. 2016.
+``Convolutional Neural Networks on Graphs with Fast Localized Spectral
+Filtering.'' In \emph{Proc.\ NeurIPS}, 3844--52.
+
+\bibitem{song2020}
+Song, Tengfei, Wenming Zheng, Peng Song, and Zhen Cui. 2020. ``EEG Emotion
+Recognition Using Dynamical Graph Convolutional Neural Networks.'' \emph{IEEE
+Transactions on Affective Computing} 11 (3): 532--41.
+
+\bibitem{li2021}
+Li, Xiaoxiao, Yuan Zhou, Nicha Dvornek, and others. 2021. ``BrainGNN:
+Interpretable Brain Graph Neural Network for fMRI Analysis.'' \emph{Medical Image
+Analysis} 74: 102233.
+
+\bibitem{schlichtkrull2018}
+Schlichtkrull, Michael, Thomas N. Kipf, Peter Bloem, Rianne van den Berg, Ivan
+Titov, and Max Welling. 2018. ``Modeling Relational Data with Graph Convolutional
+Networks.'' In \emph{Proc.\ European Semantic Web Conference (ESWC)}, 593--607.
+
+\bibitem{feng2019}
+Feng, Yifan, Haoxuan You, Zizhao Zhang, Rongrong Ji, and Yue Gao. 2019.
+``Hypergraph Neural Networks.'' In \emph{Proc.\ AAAI Conference on Artificial
+Intelligence}, 3558--65.
+
+\bibitem{newman2010}
+Newman, Mark E. J. 2010. \emph{Networks: An Introduction}. Oxford: Oxford
+University Press.
+
+% ---------- G. 纤维丛与几何深度学习 ----------
+\bibitem{steenrod1951}
+Steenrod, Norman. 1951. \emph{The Topology of Fibre Bundles}. Princeton:
+Princeton University Press.
+
+\bibitem{kobayashi1963}
+Kobayashi, Shoshichi, and Katsumi Nomizu. 1963. \emph{Foundations of Differential
+Geometry, Volume I}. New York: Interscience Publishers.
+
+\bibitem{bronstein2021}
+Bronstein, Michael M., Joan Bruna, Taco Cohen, and Petar Veličković. 2021.
+``Geometric Deep Learning: Grids, Groups, Graphs, Geodesics, and Gauges.''
+Preprint, arXiv:2104.13478.
+
+\bibitem{cohen2019}
+Cohen, Taco S., Maurice Weiler, Berkay Kicanaoglu, and Max Welling. 2019. ``Gauge
+Equivariant Convolutional Networks and the Icosahedral CNN.'' In \emph{Proc.\
+International Conference on Machine Learning (ICML)}, 1321--30.
+
+\bibitem{weiler2021coordinate}
+Weiler, Maurice, Patrick Forré, Erik Verlinde, and Max Welling. 2021. ``Coordinate
+Independent Convolutional Networks: Isometry and Gauge Equivariant Convolutions on
+Riemannian Manifolds.'' Preprint, arXiv:2106.06020.
+
+\bibitem{bodnar2022sheaf}
+Bodnar, Cristian, Francesco Di Giovanni, Benjamin Paul Chamberlain, Pietro Liò, and
+Michael M. Bronstein. 2022. ``Neural Sheaf Diffusion: A Topological Perspective on
+Heterophily and Oversmoothing in GNNs.'' In \emph{Proc.\ NeurIPS}.
+% TODO: verify —— 会议论文集页码待核
+
+% ---------- H. 迁移、跨被试与少样本 ----------
+\bibitem{zanini2018}
+Zanini, Paolo, Marco Congedo, Christian Jutten, Salem Said, and Yannick
+Berthoumieu. 2018. ``Transfer Learning: A Riemannian Geometry Framework With
+Applications to Brain--Computer Interfaces.'' \emph{IEEE Transactions on
+Biomedical Engineering} 65 (5): 1107--16.
+
+\bibitem{rodrigues2019}
+Rodrigues, Pedro Luiz Coelho, Christian Jutten, and Marco Congedo. 2019.
+``Riemannian Procrustes Analysis: Transfer Learning for Brain--Computer
+Interfaces.'' \emph{IEEE Transactions on Biomedical Engineering} 66 (8): 2390--2401.
+
+\bibitem{he2020}
+He, He, and Dongrui Wu. 2020. ``Transfer Learning for Brain--Computer Interfaces:
+A Euclidean Space Data Alignment Approach.'' \emph{IEEE Transactions on Biomedical
+Engineering} 67 (2): 399--410.
+
+\bibitem{jayaram2016}
+Jayaram, Vinay, Morteza Alamgir, Yasemin Altun, Bernhard Schölkopf, and Moritz
+Grosse-Wentrup. 2016. ``Transfer Learning in Brain-Computer Interfaces.''
+\emph{IEEE Computational Intelligence Magazine} 11 (1): 20--31.
+
+\bibitem{jayaram2018moabb}
+Jayaram, Vinay, and Alexandre Barachant. 2018. ``MOABB: Trustworthy Algorithm
+Benchmarking for BCIs.'' \emph{Journal of Neural Engineering} 15 (6): 066011.
+
+\bibitem{wu2022}
+Wu, Dongrui, Yifan Xu, and Bao-Liang Lu. 2022. ``Transfer Learning for EEG-Based
+Brain--Computer Interfaces: A Review of Progress Made Since 2016.'' \emph{IEEE
+Transactions on Cognitive and Developmental Systems} 14 (1): 4--19.
+
+\bibitem{saha2020}
+Saha, Simanto, and Mathias Baumert. 2020. ``Intra- and Inter-Subject Variability
+in EEG-Based Sensorimotor Brain Computer Interface: A Review.'' \emph{Frontiers in
+Computational Neuroscience} 13: 87.
+
+\bibitem{snell2017}
+Snell, Jake, Kevin Swersky, and Richard Zemel. 2017. ``Prototypical Networks for
+Few-Shot Learning.'' In \emph{Proc.\ NeurIPS}, 4077--87.
+
+% [已移除] pathogeonet2025 —— 该条目的作者与正式出处无法核实，且它在 §5.3 与
+% §2.4/§4.5 中的用途本来就只是为本文自设的手工纤维统计对照做背书。按"无法核实的
+% 引用是纯负债"的原则删除条目，相应位置改述为本文自身的设计选择（Agent A 已改
+% §2.4/§4.5，主 agent 已改 §5.3 基线 18）。
+% ---------- I. 神经生理与功能连接 ----------
+\bibitem{pfurtscheller1999}
+Pfurtscheller, Gert, and Fernando H. Lopes da Silva. 1999. ``Event-Related
+EEG/MEG Synchronization and Desynchronization: Basic Principles.'' \emph{Clinical
+Neurophysiology} 110 (11): 1842--57.
+
+\bibitem{pfurtscheller2001}
+Pfurtscheller, Gert, and Christa Neuper. 2001. ``Motor Imagery and Direct
+Brain-Computer Communication.'' \emph{Proceedings of the IEEE} 89 (7): 1123--34.
+
+\bibitem{lachaux1999}
+Lachaux, Jean-Philippe, Eugenio Rodriguez, Jacques Martinerie, and Francisco J.
+Varela. 1999. ``Measuring Phase Synchrony in Brain Signals.'' \emph{Human Brain
+Mapping} 8 (4): 194--208.
+
+\bibitem{nolte2004}
+Nolte, Guido, Ou Bai, Lewis Wheaton, Zoltan Mari, Sherry Vorbach, and Mark
+Hallett. 2004. ``Identifying True Brain Interaction from EEG Data Using the
+Imaginary Part of Coherency.'' \emph{Clinical Neurophysiology} 115 (10): 2292--2307.
+
+\bibitem{bastos2016}
+Bastos, André M., and Jan-Mathijs Schoffelen. 2016. ``A Tutorial Review of
+Functional Connectivity Analysis Methods and Their Interpretational Pitfalls.''
+\emph{Frontiers in Systems Neuroscience} 9: 175.
+
+% ---------- J. 临床康复与外部设备 ----------
+\bibitem{cervera2018}
+Cervera, María A., and others. 2018. ``Brain-Computer Interfaces for Post-Stroke
+Motor Rehabilitation: A Meta-Analysis.'' \emph{Annals of Clinical and
+Translational Neurology} 5 (5): 651--63.
+
+\bibitem{biasiucci2018}
+Biasiucci, Andrea, and others. 2018. ``Brain-Actuated Functional Electrical
+Stimulation Elicits Lasting Arm Motor Recovery After Stroke.'' \emph{Nature
+Communications} 9: 2421.
+
+\bibitem{polygerinos2015}
+Polygerinos, Panagiotis, Zheng Wang, Kevin C. Galloway, Robert J. Wood, and
+Conor J. Walsh. 2015. ``Soft Robotic Glove for Combined Assistance and At-Home
+Rehabilitation.'' \emph{Robotics and Autonomous Systems} 73: 135--43.
+
+% ---------- K. 优化、统计与软件 ----------
+\bibitem{kingma2015}
+Kingma, Diederik P., and Jimmy Ba. 2015. ``Adam: A Method for Stochastic
+Optimization.'' In \emph{Proc.\ International Conference on Learning
+Representations (ICLR)}.
+
+\bibitem{loshchilov2019}
+Loshchilov, Ilya, and Frank Hutter. 2019. ``Decoupled Weight Decay
+Regularization.'' In \emph{Proc.\ International Conference on Learning
+Representations (ICLR)}.
+
+\bibitem{friedman1937}
+Friedman, Milton. 1937. ``The Use of Ranks to Avoid the Assumption of Normality
+Implicit in the Analysis of Variance.'' \emph{Journal of the American Statistical
+Association} 32 (200): 675--701.
+
+\bibitem{wilcoxon1945}
+Wilcoxon, Frank. 1945. ``Individual Comparisons by Ranking Methods.''
+\emph{Biometrics Bulletin} 1 (6): 80--83.
+
+\bibitem{holm1979}
+Holm, Sture. 1979. ``A Simple Sequentially Rejective Multiple Test Procedure.''
+\emph{Scandinavian Journal of Statistics} 6 (2): 65--70.
+
+\bibitem{demsar2006}
+Demšar, Janez. 2006. ``Statistical Comparisons of Classifiers over Multiple Data
+Sets.'' \emph{Journal of Machine Learning Research} 7: 1--30.
+
+\bibitem{efron1993}
+Efron, Bradley, and Robert J. Tibshirani. 1993. \emph{An Introduction to the
+Bootstrap}. New York: Chapman \& Hall.
+
+\bibitem{paszke2019}
+Paszke, Adam, and others. 2019. ``PyTorch: An Imperative Style,
+High-Performance Deep Learning Library.'' In \emph{Proc.\ NeurIPS}, 8024--35.
+
+\bibitem{floyd1962}
+Floyd, Robert W. 1962. ``Algorithm 97: Shortest Path.'' \emph{Communications of
+the ACM} 5 (6): 345.
+
+\bibitem{harris2020}
+Harris, Charles R., and others. 2020. ``Array Programming with NumPy.''
+\emph{Nature} 585: 357--62.
+
+\bibitem{virtanen2020}
+Virtanen, Pauli, and others. 2020. ``SciPy 1.0: Fundamental Algorithms for
+Scientific Computing in Python.'' \emph{Nature Methods} 17: 261--72.
+
+\bibitem{pedregosa2011}
+Pedregosa, Fabian, and others. 2011. ``Scikit-learn: Machine Learning in
+Python.'' \emph{Journal of Machine Learning Research} 12: 2825--30.
+
+\end{thebibliography}

@@ -1,0 +1,34 @@
+# 黎曼传统基线配置（BCIC-IV-2a）：MDM / Tangent Space + LDA / CSP 系列
+#
+# 供 scripts/10_run_csp_baselines.py 与 scripts/11_run_riemann_baselines.py 使用。
+# 这些基线没有神经网络，故 train 段不生效（保留以便统一 config 加载）。
+#
+# 关键纪律：黎曼参考均值、会话重心化、MIBIF 特征选择、LDA/SVM 拟合
+# **全部只用 fold.train**。
+
+_base_: bci2a_ribnex.yaml
+
+model:
+  name: riemann_baselines       # 占位；实际模型名由脚本按基线逐个写入长表
+
+geometry:
+  # 传统黎曼基线通常用单一宽带 + 单窗的 SPD（与 FBCSP 的多频带形成对照），
+  # 但本仓库统一走多频带多窗流水线，再在向量化时展开，
+  # 因此这里保留主配置的 bands/windows 不变。
+  estimator: oas
+  metric: riemann
+  align_level: session
+
+baselines:
+  csp_components: 4
+  fbcsp_select_k: 8
+  mibif_bins: 8
+  svm_C: 1.0
+  svm_kernel: rbf
+  lda_shrinkage: auto
+  pca_max_dim: 256
+  # MDM 的类均值度量；tangent+LDA 的向量化是否乘 sqrt(2)
+  mdm_metric: riemann
+  tangent_use_sqrt2: true
+
+exp_name: bci2a_riemann

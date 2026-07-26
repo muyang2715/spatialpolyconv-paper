@@ -1,0 +1,27 @@
+# Shin hBCI（EEG only）左/右手 MI 二分类配置
+#
+# 数据集事实：29 名健康被试，同步 EEG+NIRS；公开预处理版 30 通道 / 200 Hz；
+# 任务含左/右手 MI 与心算，本文**只用 EEG 的左/右手二分类**（PAPER_BRIEF §3）。
+#
+# 注意 200 Hz 的 Nyquist 为 100 Hz，默认 8-30 Hz 频带组完全可用。
+
+_base_: bci2a_ribnex.yaml
+
+dataset:
+  name: shin_hbci
+  loader: load_shin_hbci
+  root: data/raw/shin_hbci
+  tmin: 0.5
+  tmax: 3.5
+  allow_synthetic: true
+  n_classes: 2
+
+protocol:
+  name: loso                  # Shin 有 3 个 session，主报告用跨被试留一
+  train_session: 1
+  test_session: 2
+
+model:
+  name: ribnex_mi
+
+exp_name: shin_binary

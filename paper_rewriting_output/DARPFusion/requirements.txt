@@ -1,0 +1,12 @@
+# Versions match the interpreter at ../NexusNet/.venv (Python 3.9.6), which is
+# what the tests are run against. mne_nirs is deliberately absent: the modified
+# Beer-Lambert law and TDDR are implemented directly in src/darp/data/fnirs.py.
+numpy==1.26.4
+scipy==1.13.1
+mne==1.8.0
+scikit-learn==1.6.1
+torch==2.8.0
+pandas==2.3.3
+statsmodels==0.14.6
+matplotlib==3.9.4
+pytest>=7.0

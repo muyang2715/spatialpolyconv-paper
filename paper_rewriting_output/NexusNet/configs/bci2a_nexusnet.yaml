@@ -1,0 +1,27 @@
+# 原版 NexusNet 复现配置（BCIC-IV-2a）
+#
+# 原版 NexusNet 直接吃**原始多通道时间序列**（input_kind="raw"），
+# 因此不需要 SPD / 切空间 / 纤维流水线；这里仍保留 preprocess 段，
+# 用单一宽带 8-30 Hz 与单一时间窗，作为"最少预处理"的公平输入。
+#
+# 参考：NexusNet 原文报告在 BCIC-IV-2a 上约 78.78% 准确率、约 3.44K 参数、
+# 约 0.88M FLOPs（**原文报告值**，不是本仓库复现结果，见 PAPER_BRIEF §3）。
+
+_base_: bci2a_ribnex.yaml
+
+preprocess:
+  bands: [[8.0, 30.0]]                 # 原版用宽带输入
+  windows: [[0.5, 3.5]]                # 单窗（原版无时间子窗切分）
+
+model:
+  name: nexusnet_original
+  # 原版没有纤维编码 / 截面原型头 / 会话对齐
+  fiber_encoder: none
+  use_section_head: false
+  lambda_proto: 0.0
+  lambda_base: 0.0
+
+geometry:
+  align_level: none                    # 原版不做黎曼会话重心化
+
+exp_name: bci2a_nexusnet

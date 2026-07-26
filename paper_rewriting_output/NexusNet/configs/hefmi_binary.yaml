@@ -1,0 +1,28 @@
+# HEFMI-ICH（EEG only）左/右手 MI 二分类配置 —— 临床外部验证
+#
+# 数据集事实：17 名健康被试 + 20 名脑出血患者；左/右手 MI；
+# 32 通道 EEG（256 Hz）+ 90 通道 fNIRS（11 Hz，慧创 NirScan，本文不使用）。
+# 本文只用 EEG 部分做外部验证（PAPER_BRIEF §3 / §7 第 9 条）。
+#
+# ⚠️ 本数据集包含患者人群。任何结果都**不得**被表述为临床康复疗效证据
+# （PAPER_BRIEF §7 第 8 条）。按 group（healthy / patient）分层报告。
+
+_base_: bci2a_ribnex.yaml
+
+dataset:
+  name: hefmi_ich
+  loader: load_hefmi_ich
+  root: data/raw/hefmi_ich
+  tmin: 0.5
+  tmax: 3.5
+  allow_synthetic: true
+  n_classes: 2
+  group: null                 # null = 健康+患者全部；也可设 healthy / patient
+
+protocol:
+  name: loso                  # 单会话数据集，跨被试留一
+
+model:
+  name: ribnex_mi
+
+exp_name: hefmi_binary
