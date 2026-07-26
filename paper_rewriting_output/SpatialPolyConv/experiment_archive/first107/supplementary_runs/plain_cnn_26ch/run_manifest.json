@@ -1,0 +1,11 @@
+{
+  "condition": "plain_cnn_26ch",
+  "model_name": "Plain CNN [26ch]",
+  "model_key": "plain_cnn",
+  "feature_engineering": true,
+  "project_dir": "/root/autodl-tmp/project/first_dataset_spatialpolyconv/最新",
+  "output_dir": "/root/autodl-tmp/project/first_dataset_spatialpolyconv/supplementary_runs/plain_cnn_26ch",
+  "cpu_threads": 4,
+  "seed": 42,
+  "started_at_utc": "2026-07-26T16:22:06.022023+00:00"
+}
