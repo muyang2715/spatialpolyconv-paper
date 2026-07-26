@@ -28,3 +28,31 @@ missfont.log
 .vscode/
 .claude/
 .paper-review/
+
+# Superseded draft figure (replaced by Fig6_trilinear_paired_ablation; kept locally only)
+Fig2_trilinear_ablation_first_dataset.*
+
+# ---- NexusNet / RibNex-MI ----
+NexusNet/.venv/
+paper_rewriting_output/NexusNet/.venv/
+paper_rewriting_output/NexusNet/data/raw/
+paper_rewriting_output/NexusNet/data/interim/
+paper_rewriting_output/NexusNet/data/processed/
+paper_rewriting_output/NexusNet/outputs/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ---- DARPFusion ----
+# Data and outputs stay local: Shin 2018 is redistributed from TU Berlin, not
+# from here, and checkpoints/figures are regenerated from the pipeline.
+paper_rewriting_output/DARPFusion/data/raw/
+paper_rewriting_output/DARPFusion/data/interim/
+paper_rewriting_output/DARPFusion/data/processed/
+paper_rewriting_output/DARPFusion/outputs/
+paper_rewriting_output/DARPFusion/.venv/
+
+# 绘图预览与草稿编译产物（非交付物）
+paper_rewriting_output/NexusNet/figures/_preview_*.png
+paper_rewriting_output/NexusNet/paper/main_draftfig.*

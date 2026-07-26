@@ -1,0 +1,11 @@
+{
+  "condition": "spatialpolyconv_26ch",
+  "model_name": "SpatialPolyConv [26ch]",
+  "model_key": "polyconv",
+  "feature_engineering": true,
+  "project_dir": "/root/autodl-tmp/project/first_dataset_spatialpolyconv/最新",
+  "output_dir": "/root/autodl-tmp/project/first_dataset_spatialpolyconv/supplementary_runs/spatialpolyconv_26ch",
+  "cpu_threads": 4,
+  "seed": 42,
+  "started_at_utc": "2026-07-26T16:22:22.391015+00:00"
+}

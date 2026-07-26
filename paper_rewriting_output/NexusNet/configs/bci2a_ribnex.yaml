@@ -1,0 +1,95 @@
+# RibNex-MI 主配置（BCIC-IV-2a，被试内跨会话）
+#
+# 本文件是**所有其它 config 的基准**（其余 yaml 用 `_base_: bci2a_ribnex.yaml` 继承）。
+# 字段语义见各模块 docstring；脚本可用 `--set a.b=v` 覆盖任意字段。
+#
+# 重要：主结果协议是「被试内跨会话」（session1 训练 / session2 测试），
+# **不是**随机 7:3（PAPER_BRIEF §7 第 4 条）。
+
+dataset:
+  name: bci2a                 # 用于长表 dataset 列
+  loader: load_bci2a          # src.datasets.<module>.<fn>
+  root: data/raw/bci2a        # 原始数据目录；不存在则回落合成数据并醒目警告
+  tmin: 0.5                   # 分析窗起点（秒，相对 cue）
+  tmax: 3.5                   # 分析窗终点（秒，相对 cue）
+  allow_synthetic: true
+  n_classes: 4                # 左手 / 右手 / 双脚 / 舌部（不是四种手部动作！）
+
+preprocess:
+  notch: null                 # 工频陷波频率（Hz）；null = 不做
+  notch_q: 30.0
+  bands: [[8.0, 12.0], [12.0, 16.0], [16.0, 24.0], [24.0, 30.0]]
+  filter_order: 4
+  windows: [[0.5, 1.5], [1.5, 2.5], [2.5, 3.5]]   # 秒，相对 cue；必须等长
+  drop_artifacts: false       # 默认只报告伪迹比例，不剔除（保持各折类别分布可比）
+  artifact:
+    ptp_thresh: 150.0
+    z_thresh: 6.0
+    z_frac: 0.02
+    max_bad_channels: 1
+
+geometry:
+  estimator: oas              # scm | oas | lwf | shrinkage
+  shrinkage: 0.0              # 仅 estimator=shrinkage 时生效
+  eps: 1.0e-6                 # 对角正则（相对尺度）
+  metric: riemann             # riemann | logeuclid | euclid | harmonic
+  per_band: true              # 每频带独立参考均值 G^b
+  align_level: session        # session | subject | none（none = 去掉会话对齐消融）
+  align_fallback: transductive   # transductive | train_global | identity
+  tol: 1.0e-8
+  max_iter: 100
+
+graph:
+  alpha: 0.5                  # A0 = alpha*A_phys + (1-alpha)*A_func
+  fc_method: coh              # coh | plv | corr | cov
+  physical: knn               # knn | dist
+  k_physical: 6
+  sparsify: null              # null 或 (0,1] 的保留边密度
+  class_balanced: true        # 先按类求均值再对类平均
+  route_eps: 1.0e-3
+  route_gamma: 1.0
+  centrality: eigenvector     # eigenvector | degree
+
+protocol:
+  name: within_subject_cross_session   # within_subject_cross_session | loso | few_shot
+  train_session: 1
+  test_session: 2
+  shots: [0, 5, 10, 20]       # 仅 few_shot 用
+
+model:
+  name: ribnex_mi
+  d_model: 32
+  fiber_encoder: tcn          # tcn | stat | none
+  use_nexus: true
+  use_section_head: true
+  relations: [spatial, route, neighbor, centrality]
+  lambda_proto: 0.1
+  lambda_base: 0.05
+  tau: 1.0
+
+train:
+  epochs: 200
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  batch_size: 32
+  patience: 30
+  val_ratio: 0.2
+  amp: false
+
+baselines:
+  csp_components: 4           # 每个 one-vs-rest 子问题取的 CSP 分量对数（共 2m 个）
+  fbcsp_select_k: 8           # MIBIF 互信息 top-k 特征（只在训练折上算）
+  mibif_bins: 8               # 互信息估计的直方图分箱数
+  svm_C: 1.0
+  svm_kernel: rbf
+  lda_shrinkage: auto
+  # 高维线性基线（tangent_lda / fiber_stat_lda）在 D >> n 时先做**训练折内** PCA
+  # 降到 min(D, n_train-1, pca_max_dim) 维；null/0 = 关闭。
+  pca_max_dim: 256
+
+seed: 42
+device: cpu
+exp_name: bci2a_ribnex
+paths:
+  processed: data/processed
+  outputs: outputs

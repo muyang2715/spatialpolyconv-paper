@@ -1,317 +1,1906 @@
-\documentclass[10pt,twocolumn,a4paper]{article}
+\documentclass[10pt,journal]{IEEEtran}
 
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{cite}
-\usepackage{hyperref}
-\usepackage{geometry}
-\usepackage{float}
 \usepackage[T1]{fontenc}
-\usepackage{times}
+\usepackage{url}
+\usepackage{hyperref}
 
-\geometry{margin=1.8cm,columnsep=0.6cm}
-\linespread{0.98}
-
-\title{\LARGE\bf DARP-Fusion: Delay-Aware Residual Polynomial Fusion\\for Cross-Subject EEG--fNIRS Mental Workload\\Recognition}
-
-\author{Anonymous Authors}
-
-\date{}
+% ---------------------------------------------------------------------------
+% Draft scaffolding.  \figslot{width}{height}{caption of intended content}
+% draws a framed box at the intended figure size so that the page layout is
+% realistic before the artwork exists.  Every figure below also carries a
+% commented-out \includegraphics line naming the file that must be produced.
+% Replace \figslot with that line once the figure has been generated from the
+% Shin 2018 runs, then delete the \figslot invocation.
+%
+% No \graphicspath is set, deliberately.  The sibling directory
+% ../SpatialPolyConv/figures/ belongs to an unrelated remote-sensing paper and
+% contains generically named files (fig_architecture.pdf and similar); a
+% graphics search path reaching it could silently satisfy an \includegraphics
+% here with the wrong artwork.  Figures for this paper live in ./figures/ and
+% are regenerated from the Shin 2018 experiments only.
+\newcommand{\figslot}[3]{%
+  \setlength{\fboxsep}{0pt}%
+  \fbox{\begin{minipage}[c][#2][c]{\dimexpr#1-2\fboxrule\relax}%
+    \centering\footnotesize\textbf{[FIGURE SLOT]}\\[3pt]%
+    \itshape #3%
+  \end{minipage}}%
+}
+% ---------------------------------------------------------------------------
 
 \begin{document}
+
+\title{DARP-Fusion: Delay-Aware Residual Polynomial Fusion
+for Cross-Subject EEG--fNIRS Mental Workload Recognition}
+
+\author{Anonymous~Authors%
+\thanks{Manuscript submitted for review. Author affiliations withheld for
+double-blind review.}}
 
 \maketitle
 
 \begin{abstract}
-\noindent Cross-subject recognition of mental workload using electroencephalogram (EEG) and functional near-infrared spectroscopy (fNIRS) remains challenging because the hemodynamic response measured by fNIRS lags behind the underlying neural activity by approximately 2--8~seconds, whereas conventional fusion methods pair features from the same time instant and ignore this physiological delay. To address this temporal misalignment, this paper proposes DARP-Fusion, a delay-aware residual polynomial fusion network. The proposed method constructs window-level sequential representations for EEG and fNIRS using a dilated temporal convolutional encoder and a bidirectional GRU encoder, respectively. A delay-aware alignment (DAA) module then computes sample-adaptive attention weights over a set of candidate delays ranging from 0 to 8~seconds to align fNIRS features with their causal EEG precursors. On top of the aligned representations, a low-rank sparse residual polynomial fusion (LSRPF) layer explicitly models second-order cross-modal interactions through a sum of gated rank-1 bilinear terms, with Gumbel-Sigmoid sparsity applied at the component level to control overfitting in small-sample regimes. Experiments are conducted on the publicly available Shin~2018 simultaneous EEG--NIRS dataset comprising 26~subjects performing 0-back, 2-back, and 3-back tasks. Under a strict nested leave-one-subject-out evaluation protocol that isolates test subjects from all preprocessing, feature extraction, and model fitting stages, the proposed method is compared against single-modal baselines, conventional feature-level and decision-level fusion, cross-modal attention fusion, and polynomial fusion without delay alignment. Ablation studies isolate the contributions of the DAA module, the LSRPF layer, and the sparsity gating mechanism. Additional analyses include fixed-delay versus learned-delay comparison, cross-session evaluation, robustness assessment under additive noise, and interpretability examination of the retained polynomial components and per-subject delay attention profiles. A small-scale cross-device validation on a Huichuang research-grade fNIRS system with a designed region-of-interest mapping scheme further explores device generalization feasibility. These results are expected to demonstrate that explicitly modeling hemodynamic response latency provides a principled strategy for asynchronous multimodal physiological signal fusion with built-in interpretability.
+Cross-subject recognition of mental workload from simultaneous
+electroencephalography (EEG) and functional near-infrared spectroscopy (fNIRS)
+is complicated by hemodynamic response latency: the fNIRS signal peaks
+approximately 4--6~seconds after the neural activity it reflects, yet
+conventional fusion methods pair features drawn from the same time instant.
+This paper proposes DARP-Fusion, a delay-aware residual polynomial fusion
+network. A dilated temporal convolutional encoder and a bidirectional gated
+recurrent unit encoder produce window-level sequential representations for EEG
+and fNIRS respectively. A delay-aware alignment (DAA) module then computes
+sample-adaptive attention weights over a discrete set of five candidate delays,
+$\{0,2,4,6,8\}$~seconds, chosen to bracket the canonical hemodynamic peak, and
+registers each fNIRS window to the EEG window that causally precedes it. A
+low-rank sparse residual polynomial fusion (LSRPF) layer applied at every
+aligned time step models second-order cross-modal interactions as a sum of
+gated rank-1 bilinear terms, with component-level sparsity intended to limit
+overfitting in the small-sample regime. The evaluation protocol is a nested
+leave-one-subject-out design on the public Shin~2018 dataset (26~subjects) in
+which held-out subjects contribute to no fitted preprocessing parameter, no
+hyperparameter selection decision, and no early-stopping decision. The
+experiments are designed to be informative in either direction: parameter-,
+truncation- and permutation-matched controls separate any benefit of temporal
+alignment from the confounds of added capacity, edge truncation, and residual
+systemic physiology, and a null outcome is reported as such. This paper
+contributes the delay-aware fusion formulation, the component-sparse polynomial
+fusion layer, and the accompanying leakage-controlled evaluation protocol.
 \end{abstract}
 
-\noindent\textbf{Index Terms}---Mental workload recognition, EEG--fNIRS fusion, residual polynomial network, delay-aware alignment, cross-subject classification, cross-device validation.
+\begin{IEEEkeywords}
+Brain--computer interfaces, cross-subject generalization, functional
+near-infrared spectroscopy, hemodynamic response latency, interpretable machine
+learning, multimodal fusion, neurovascular coupling, polynomial networks.
+\end{IEEEkeywords}
 
 \section{Introduction}
+\label{sec:intro}
 
-Mental workload, defined as the proportion of cognitive resources engaged during task performance, plays a critical role in passive brain--computer interface (BCI) applications including driving safety monitoring, adaptive human--computer interaction, and real-time task scheduling~[1]--[3]. When operators experience either excessively high workload that depletes attentional reserves or insufficient workload that leads to vigilance decrement, task performance degrades and error rates increase~[2]. The N-back paradigm, which requires continuous updating and monitoring of working memory representations, produces a graded relationship between memory load and behavioral performance, making 0-back (low load, baseline) and 2-back (moderate-to-high load) standard conditions for cognitive load neurodecoding~[4].
+Mental workload, defined as the proportion of cognitive resources engaged
+during task performance, plays a critical role in passive brain--computer
+interface (BCI) applications including driving safety monitoring, adaptive
+human--computer interaction, and real-time task scheduling~\cite{ayaz2012,
+brouwer2012, liu2017}. When operators experience either excessively high
+workload that depletes attentional reserves or insufficient workload that leads
+to vigilance decrement, task performance degrades and error
+rates increase~\cite{brouwer2012}. The N-back paradigm, which requires
+continuous updating and monitoring of working memory representations, produces
+a graded relationship between memory load and prefrontal--parietal
+activation~\cite{owen2005}, making 0-back, 2-back, and 3-back a standard set of
+graded load conditions for cognitive load neurodecoding.
 
-EEG and fNIRS represent the two most extensively studied non-invasive neuroimaging modalities for mental workload assessment, each offering complementary strengths and limitations. EEG records postsynaptic potentials of synchronously active cortical pyramidal neurons through scalp electrodes, achieving millisecond temporal resolution that captures rapid workload-related spectral modulation. Specifically, frontal midline $\theta$ (4--8~Hz) power increases parametrically with memory load, while parieto-occipital $\alpha$ (8--13~Hz) power is suppressed under attentional demand~[5],~[6]. However, EEG suffers from limited spatial resolution due to volume conduction, high sensitivity to ocular and muscular artifacts, and substantial inter-individual variability in spectral profiles~[7]. fNIRS measures concentration changes of oxygenated hemoglobin (HbO) and deoxygenated hemoglobin (HbR) by detecting absorption changes of near-infrared light at multiple wavelengths, indirectly reflecting local cortical metabolic activity with superior spatial specificity to EEG~[8],~[9]. Prefrontal cortex (PFC) HbO concentration reliably increases with N-back load, and the modality demonstrates greater tolerance to motion artifacts than EEG in ambulatory settings~[10]. However, fNIRS is constrained by a low temporal sampling rate (typically 10--20~Hz) and, critically, an inherent hemodynamic response latency: peak blood-oxygen-level changes occur approximately 4--6~seconds after the triggering neural event, governed by the neurovascular coupling time constant~[11],~[12]. This temporal offset between electrophysiological and hemodynamic signals constitutes a fundamental challenge for synchronous multimodal fusion.
+Electroencephalography (EEG) and functional near-infrared spectroscopy (fNIRS)
+are the two most extensively studied non-invasive neuroimaging modalities for
+mental workload assessment, and their strengths are complementary. EEG records
+postsynaptic potentials of synchronously active cortical pyramidal neurons
+through scalp electrodes, achieving millisecond temporal resolution that
+captures rapid workload-related spectral modulation: frontal midline $\theta$
+(4--8~Hz) power increases with memory load~\cite{jensen2002, cavanagh2014},
+while parieto-occipital $\alpha$ (8--13~Hz) power is suppressed under
+attentional demand~\cite{klimesch1999}. EEG is nonetheless limited by poor
+spatial resolution due to volume conduction, by sensitivity to ocular and
+muscular artifacts, and by substantial inter-individual variability in spectral
+profiles~\cite{lan2019}. fNIRS measures concentration changes of oxygenated
+hemoglobin (HbO) and deoxygenated hemoglobin (HbR) by detecting absorption
+changes of near-infrared light at multiple wavelengths, indirectly reflecting
+local cortical metabolic activity with greater spatial specificity than
+EEG~\cite{ferrari2012, pinti2020}. Prefrontal cortex (PFC) HbO concentration
+increases with N-back load~\cite{herff2014}, and fNIRS is generally considered
+less susceptible to electrical interference than EEG in ambulatory
+settings~\cite{pinti2020, scholkmann2014}, although optode--scalp decoupling
+remains a significant artifact source requiring dedicated correction. The
+modality is constrained by an intrinsically low-pass hemodynamic response and,
+critically, by an inherent latency: peak blood-oxygen-level changes occur
+approximately 4--6~seconds after the triggering neural event, governed by the
+neurovascular coupling time constant~\cite{buxton2004, cui2011}.
 
-Existing EEG--fNIRS fusion methodologies can be broadly categorized into feature-level early fusion, decision-level late fusion, and attention-based intermediate fusion. Feature-level approaches concatenate EEG spectral features with fNIRS HbO/HbR features and feed the joint vector into a classifier such as SVM or a shallow neural network~[13],~[14]. Decision-level methods train separate classifiers per modality and combine their prediction probabilities through learned weights or evidence-theoretic rules~[15]. Cross-modal attention mechanisms have recently been introduced to adaptively weight modality-specific features based on learned pairwise dependencies~[16],~[17]. Despite achieving encouraging results, these approaches share three fundamental limitations that motivate the present work. First, and most critically, they invariably treat simultaneously recorded EEG and fNIRS samples as temporally correspondent, ignoring the 2--8~second hemodynamic latency. This mismatch means that the fNIRS feature at time~$t$ actually reflects neural activity from time~$t-\delta$, not from time~$t$, introducing systematic misalignment noise into the fused representation. Second, the fusion operations---whether concatenation, weighted averaging, or multi-head attention---are black-box mappings that offer negligible insight into which specific modality interactions drive the classification decision. In small-sample clinical and real-world BCI settings, such opacity impedes both debugging and clinical acceptance. Third, a substantial fraction of published results are evaluated under within-subject random train-test splits, where temporally adjacent trials from the same subject appear in both partitions. This protocol conflates subject-specific pattern memorization with genuine cross-subject generalization, yielding inflated performance estimates that fail to transfer to unseen subjects~[18].
+Existing EEG--fNIRS fusion methodologies can be broadly categorized into
+feature-level early fusion, decision-level late fusion, and attention-based
+intermediate fusion. Feature-level approaches concatenate EEG spectral features
+with fNIRS HbO/HbR features and feed the joint vector into a classifier such as
+a support vector machine (SVM) or a shallow neural network~\cite{sun2020,
+saadati2020}. Decision-level methods train separate classifiers per modality
+and combine their prediction probabilities through learned weights or
+evidence-theoretic rules. Cross-modal attention mechanisms weight
+modality-specific features according to learned pairwise dependencies. These
+approaches are, to varying degrees, subject to three limitations that motivate
+the present work. First, they commonly treat simultaneously recorded EEG and
+fNIRS samples as temporally corresponding, which means that the fNIRS feature
+at time~$t$ is paired with the EEG feature at time~$t$ even though it reflects
+neural activity from approximately $t-\delta$, introducing systematic
+misalignment into the fused representation. Second, the fusion
+operations---whether concatenation, weighted averaging, or multi-head
+attention---are black-box mappings that offer little insight into which
+modality interactions drive the classification decision, which impedes both
+debugging and practitioner trust in small-sample settings. Third,
+within-subject random train--test splits remain common, and recent benchmarking
+work indicates that data-partitioning choices materially inflate reported
+accuracy relative to subject-independent estimates~\cite{benerradi2023}. The
+gap is not marginal: a recent cross-modal attention architecture reports
+98.13\% on the n-back task of this same dataset family under a within-subject
+random 80/20 partition with a model trained independently per
+subject~\cite{li2025mbcatt}, a figure difficult to reconcile with any
+subject-independent estimate on 26~subjects. We do not read such results as
+errors---they answer a different and legitimate question---but they cannot be
+compared against subject-independent numbers, and the two are routinely
+tabulated side by side.
 
-Separately from the EEG--fNIRS fusion literature, polynomial networks have emerged as a family of interpretable architectures that explicitly model multiplicative interactions between input features~[19]. Rather than learning implicit feature combinations through stacked nonlinear layers, polynomial networks construct interaction terms through tensor outer products and learn their coefficients under structural constraints such as CP decomposition or Tucker decomposition. The residual multilinear tensor network (ResMTN) introduced by Yan~\emph{et~al.}~[20] applies grouped low-rank factorization with residual connections to EEG-based brain state classification, demonstrating that explicit interaction modeling achieves competitive accuracy while enabling direct interpretation of which feature pairs drive predictions. Subsequent extensions have incorporated Gumbel-Softmax-based sparsity gating to automatically select effective interaction components~[21], and have explored learning the polynomial degree as a structural parameter~[22]. These methods have been validated on single-modal EEG tasks including epileptic seizure detection, sleep staging, and clinical disorder screening, but have not been extended to multimodal settings where the interacting features originate from modalities with different temporal characteristics. Critically, the strong small-sample performance of polynomial networks---achieved through the low-rank structural prior that drastically reduces parameter count compared to fully connected alternatives---makes them particularly attractive for EEG--fNIRS fusion, where the largest public datasets contain only 20--30 subjects.
+In a largely separate line of research, models of explicit multiplicative
+feature interaction have developed a substantial literature. Factorization
+machines~\cite{rendle2010} introduced the device of representing second-order
+interaction weights as inner products of low-dimensional latent factors,
+reducing the $O(n^2)$ parameter cost to $O(nR)$ while retaining an inspectable
+interaction term; $\Pi$-nets~\cite{chrysos2020} generalized this to deep
+architectures whose output is a high-order polynomial of the input, with the
+associated weight tensors estimated by collective tensor factorization. In the
+multimodal setting specifically, the tensor fusion network~\cite{zadeh2017}
+models cross-modal interaction through the full outer product of modality
+embeddings, while low-rank multimodal fusion~\cite{liu2018lmf} and multi-modal
+factorized bilinear pooling~\cite{yu2017mfb} reduce that cost by
+CP-factorizing the interaction tensor into $R$ rank-1 terms, and
+MUTAN~\cite{benyounes2017} applies a Tucker decomposition under an explicit
+rank constraint. The low-rank structural prior that makes these methods
+parameter-efficient is particularly attractive for EEG--fNIRS fusion, where the
+largest public datasets contain only 20--30~subjects. What this literature does
+not address is the case in which the interacting features originate from
+modalities with different temporal characteristics, so that the product
+$\text{EEG}_i \times \text{fNIRS}_j$ is meaningful only if the two features
+correspond to causally related neural events.
 
-Informed by these two lines of work, this paper proposes DARP-Fusion (Delay-Aware Residual Polynomial Fusion), which integrates a learnable hemodynamic delay alignment mechanism with a low-rank sparse polynomial interaction layer into a unified architecture for cross-subject EEG--fNIRS workload recognition. The main contributions are summarized as follows.
+Informed by these two lines of work, this paper proposes DARP-Fusion
+(Delay-Aware Residual Polynomial Fusion), which integrates a learnable
+hemodynamic delay alignment mechanism with a low-rank sparse polynomial
+interaction layer into a unified architecture for cross-subject EEG--fNIRS
+workload recognition. The main contributions are as follows.
 \begin{itemize}
-    \item \textbf{Delay-Aware Alignment (DAA):} A module that constructs fNIRS representations at multiple candidate delays $D = \{0, 2, 4, 6, 8\}$~seconds and computes per-sample attention weights through a learned scoring network, enabling the model to adaptively determine the appropriate temporal offset for each subject and trial rather than assuming synchronous correspondence. The 0-second candidate allows the model to bypass delay when unnecessary.
-    \item \textbf{Low-Rank Sparse Residual Polynomial Fusion (LSRPF):} A fusion layer that decomposes the joint embedding into three additive terms---linear modal projections, gated rank-1 bilinear cross-modal interactions, and a residual nonlinear branch. Sparse gating is imposed at the component level ($R$ gates for $R$ rank-1 terms) rather than on individual feature pairs ($d^2$ gates), maintaining interpretability and parameter efficiency under small-sample conditions.
-    \item \textbf{Rigorous Cross-Subject Evaluation:} A nested leave-one-subject-out (LOSO) protocol that isolates test subjects from ICA decomposition, feature standardization, and all model training stages. A within-subject block-wise split is additionally implemented as a control to quantify the performance inflation caused by subject-level leakage.
-    \item \textbf{Cross-Device Feasibility Assessment:} A region-of-interest (ROI) mapping scheme that projects EEG electrodes to standard 10--20 regions and fNIRS channels to MNI-space anatomical ROIs, enabling preliminary zero-shot and few-shot transfer from the Shin~2018 public dataset to a Huichuang research-grade fNIRS system.
+    \item \textbf{Delay-Aware Alignment.} A module (DAA) that constructs fNIRS
+    representations at each of five candidate delays $D = \{0,2,4,6,8\}$~seconds
+    and computes per-sample attention weights through a learned scoring network.
+    The temporal offset is therefore estimated from the classification objective
+    for each subject and trial rather than fixed a priori at zero, and the
+    $0$-second candidate allows the model to bypass alignment where it is
+    unnecessary.
+    \item \textbf{Low-Rank Sparse Polynomial Fusion.} A layer (LSRPF) that
+    decomposes the joint embedding into three additive terms: linear modal
+    projections, gated rank-1 bilinear cross-modal interactions, and a residual
+    nonlinear branch. The interaction is applied per aligned time step rather
+    than to block-pooled vectors, so that each bilinear product couples an EEG
+    window with the delay-compensated fNIRS window it causally precedes. Sparse
+    gating is imposed at the component level ($R$ gates for $R$ rank-1 terms)
+    rather than on individual feature pairs ($d^2$ gates).
+    \item \textbf{Quantification of Subject-Level Leakage.} A nested
+    leave-one-subject-out (LOSO) protocol in which feature standardization,
+    hyperparameter selection, and early stopping are confined to training
+    subjects, together with a three-level protocol ladder that separates
+    within-block temporal leakage from subject-identity leakage on identical
+    features, providing a calibration point for interpreting previously reported
+    EEG--fNIRS workload accuracies.
+    \item \textbf{Cross-Device Feasibility Probe.} A region-of-interest (ROI)
+    mapping scheme that projects EEG electrodes and fNIRS channels onto a shared
+    anatomical vocabulary, used to explore zero-shot and few-shot transfer from
+    the Shin~2018 public dataset to a second fNIRS system. This is reported as
+    an exploratory feasibility indication, not as a generalization claim.
 \end{itemize}
 
 \section{Related Work}
+\label{sec:related}
 
 \subsection{EEG-Based Mental Workload Recognition}
-The use of EEG for cognitive state monitoring spans nearly three decades of research. Foundational work established that spectral band power features carry workload-discriminative information: increased cognitive demand systematically elevates frontal $\theta$ power and suppresses parieto-occipital $\alpha$ power, effects attributed to enhanced cognitive control engagement and reduced task-irrelevant processing, respectively~[5],~[6]. Early classification systems employed handcrafted spectral features with linear classifiers such as shrinkage LDA and linear SVM, achieving above-chance but modest cross-subject accuracy on N-back and multi-attribute task battery paradigms~[2],~[3].
+The use of EEG for cognitive state monitoring spans nearly three decades.
+Foundational work established that spectral band power features carry
+workload-discriminative information: increased cognitive demand elevates
+frontal $\theta$ power and suppresses parieto-occipital $\alpha$
+power, effects attributed to enhanced cognitive control engagement and reduced
+task-irrelevant processing respectively~\cite{klimesch1999, jensen2002}. Early
+classification systems employed handcrafted spectral features with linear
+classifiers such as shrinkage linear discriminant analysis (sLDA) and linear
+SVM, achieving above-chance but modest cross-subject accuracy on N-back and
+multi-attribute task battery paradigms~\cite{brouwer2012, liu2017}.
 
-The adoption of deep learning has substantially advanced EEG-based workload recognition. EEGNet~[23] introduced a compact architecture combining temporal convolution, depthwise spatial convolution, and separable convolution, demonstrating robust performance across multiple BCI paradigms with fewer parameters than fully connected alternatives. TSception~[24] further incorporated multi-scale temporal dynamics and asymmetric spatial patterns through a dedicated inception-style module, capturing both local and global temporal features relevant to brain state transitions. Beyond architectural innovations, addressing cross-subject variability has emerged as the central challenge. Individual differences in skull thickness, cortical folding, and baseline spectral profiles produce substantial distribution shifts across subjects that limit the generalization of subject-specific models~[25]. Domain adaptation techniques, including maximum mean discrepancy minimization~[26] and adversarial domain alignment~[27], have been applied to EEG emotion and workload recognition to reduce inter-subject distribution gaps. Domain generalization methods that learn subject-invariant representations without access to target-subject data represent a more challenging but practically important direction~[28]. Despite these advances, EEG-only approaches remain fundamentally limited by the modality's susceptibility to environmental electromagnetic interference and by the inherent ambiguity of inferring cognitive state from scalp potentials alone.
+The adoption of deep learning has substantially advanced EEG-based workload
+recognition. EEGNet~\cite{lawhern2018} introduced a compact architecture
+combining temporal convolution, depthwise spatial convolution, and separable
+convolution, demonstrating robust performance across multiple BCI paradigms
+with fewer parameters than fully connected alternatives.
+TSception~\cite{ding2023} incorporated multi-scale temporal dynamics and
+asymmetric spatial patterns through a dedicated inception-style module.
+Beyond architectural innovations, cross-subject variability has emerged as the
+central challenge: individual differences in skull thickness, cortical folding,
+and baseline spectral profiles produce distribution shifts across subjects that
+limit the generalization of subject-specific models~\cite{lan2019}. Domain
+adaptation techniques, including multi-source adaptation~\cite{wang2021} and
+adversarial domain alignment~\cite{ganin2016}, have been applied to EEG
+emotion and workload recognition to reduce inter-subject distribution gaps, and
+domain generalization methods that learn subject-invariant representations
+without access to target-subject data represent a more challenging but
+practically important direction~\cite{li2021}.
 
 \subsection{fNIRS and Hybrid BCI for Mental Workload}
-fNIRS has gained increasing traction in mental workload research due to its tolerance to electrical noise, suitability for ambulatory recording, and ability to localize cortical activation to specific anatomical regions. The PFC has been consistently identified as the primary region of interest: N-back task performance is associated with monotonic increases in PFC HbO concentration and corresponding decreases in HbR, reflecting the metabolic cost of sustained working memory maintenance and executive control~[10],~[29]. The hemodynamic response function, while slower than electrophysiological signals, provides a spatially resolved and physiologically interpretable marker of cognitive engagement that complements EEG's temporal precision.
+fNIRS has gained traction in mental workload research due to its tolerance to
+electrical noise, suitability for ambulatory recording, and ability to localize
+cortical activation to specific anatomical regions~\cite{naseer2015}. The PFC has been
+consistently identified as the primary region of interest: N-back task demand
+is associated with increases in PFC HbO concentration and corresponding
+decreases in HbR~\cite{herff2014, fishburn2014}, although this relationship is
+not strictly monotonic---activation frequently plateaus or declines at the
+highest load levels as working-memory capacity is exceeded, which may limit the
+separability of 2-back from 3-back conditions.
 
-Hybrid EEG--fNIRS systems have been investigated for workload classification since the early 2010s. The multimodal approach is motivated by the observation that EEG and fNIRS capture partially non-overlapping variance in cognitive state: EEG is most sensitive to transient attentional shifts and phasic arousal, whereas fNIRS better reflects sustained cognitive engagement and cumulative mental fatigue~[30]. Empirical comparisons have consistently shown that fusion outperforms either modality alone, with feature-level concatenation of EEG band power and fNIRS HbO/HbR features being the most common strategy~[13],~[14]. Decision-level fusion, where EEG and fNIRS classifiers produce independent predictions that are subsequently combined through learned weights or Dempster-Shafer evidence combination, offers the advantage of gracefully handling missing modalities at test time~[15]. Cross-modal attention mechanisms represent the current state of the art, using scaled dot-product attention or bilinear attention to dynamically weight modality-specific features based on their mutual relevance~[16]. However, a systematic benchmark by Kohl~\emph{et~al.}~[31] recently demonstrated that the choice of evaluation protocol (within-subject vs.\ cross-subject) exerts a larger influence on reported performance than the choice of fusion architecture, underscoring the need for rigorous subject-independent evaluation. Critically, no existing hybrid BCI method for mental workload accounts for the hemodynamic response latency in its fusion design.
+Hybrid EEG--fNIRS systems have been investigated for workload classification
+since the early 2010s, motivated by the observation that the two modalities
+capture partially non-overlapping variance in cognitive state. Empirical
+comparisons have generally shown that fusion outperforms either modality alone,
+with feature-level concatenation of EEG band power and fNIRS HbO/HbR features
+being the most common strategy~\cite{sun2020, saadati2020}. Decision-level
+fusion, in which per-modality classifiers produce independent predictions that
+are subsequently combined, offers the advantage of gracefully handling missing
+modalities at test time. Subject-independent evaluation of such systems remains
+comparatively rare~\cite{kwon2021}, and benchmarking work on fNIRS
+classification indicates that evaluation-protocol choices account for a
+substantial share of the variance in reported accuracy~\cite{benerradi2023}.
 
-\subsection{Neurovascular Coupling and Asynchronous Multimodal Fusion}
-The temporal relationship between neural activity and hemodynamic response has been extensively characterized in the fMRI literature through biophysical models of the blood-oxygen-level-dependent (BOLD) signal~[11],~[12]. Following a brief neural event, the canonical hemodynamic response function rises to a peak at approximately 4--6~seconds post-stimulus, returns to baseline after 10--12~seconds, and exhibits a characteristic post-stimulus undershoot. While the BOLD signal measured by fMRI and the HbO/HbR changes measured by fNIRS arise from related but not identical physiological processes, both reflect the same underlying neurovascular coupling cascade and exhibit comparable temporal dynamics~[12],~[32]. The latency between neural activity onset and peak hemodynamic response is determined by the cumulative time constants of neurotransmitter-mediated vasodilation, capillary recruitment, and oxygen extraction---processes that operate on the order of seconds rather than milliseconds.
+\subsection{Neurovascular Coupling and Asynchronous Fusion}
+The temporal relationship between neural activity and hemodynamic response has
+been extensively characterized in the functional magnetic resonance imaging
+(fMRI) literature through biophysical models of the
+blood-oxygen-level-dependent signal~\cite{buxton2004}. Following a brief neural
+event, the canonical hemodynamic response function rises to a peak at
+approximately 4--6~seconds post-stimulus, returns to baseline after
+10--12~seconds, and exhibits a characteristic post-stimulus undershoot. While
+the signal measured by fMRI and the HbO/HbR changes measured by fNIRS arise
+from related but not identical physiological processes, both reflect the same
+underlying neurovascular coupling cascade and exhibit comparable temporal
+dynamics~\cite{cui2011, scholkmann2014}.
 
-Despite this well-established physiology, multimodal fusion methods in the EEG--fNIRS literature have not incorporated delay modeling. The dominant paradigm assumes that simultaneously recorded samples are temporally correspondent: the EEG feature vector at time~$t$ is concatenated with the fNIRS feature vector at the same time~$t$ and jointly classified. A small number of studies have experimented with fixed temporal windows, computing fNIRS features over $[t-\Delta, t]$ intervals rather than instantaneous samples, but the window size is set heuristically rather than optimized jointly with the classifier~[33]. In the broader multimodal learning literature, temporal asynchrony has received significant attention in audio-visual processing, where the visual stream (lip movements) precedes the auditory stream (speech sounds) by a variable offset~[34]. Transformer-based architectures with learnable temporal offset parameters and cross-modal attention with explicit time-shift embeddings have proven effective for these tasks. The present work draws on this line of research to introduce the first learnable, task-optimized delay alignment module for EEG--fNIRS fusion.
+Several studies have recognized that a single shared time window is
+physiologically inappropriate for the two modalities, and they fall into two
+generations. The earlier line treats the offset as a quantity to be fixed
+before classification: Li \emph{et~al.}~\cite{li2017} select early temporal
+features jointly with informative channels rather than fixing the window
+heuristically, Khan \emph{et~al.}~\cite{khan2018} exploit the fact that EEG
+activity precedes the hemodynamic response in order to detect that response
+early, and the hybrid BCI literature more broadly has surveyed window selection
+as a design parameter~\cite{hong2017}. In each case the offset is determined by
+an offline search or a detection rule, applied uniformly across subjects and
+trials, and optimized separately from the classifier.
 
-\subsection{Interpretable Polynomial Networks}
-Polynomial networks construct predictive models as weighted sums of multiplicative feature interactions. Given an input vector $\mathbf{x} \in \mathbb{R}^n$, a degree-$k$ polynomial network computes $y = \sum_{i_1,\dots,i_k} \mathcal{W}_{i_1,\dots,i_k} x_{i_1} \cdots x_{i_k}$, where the weight tensor $\mathcal{W}$ captures the contribution of each $k$-way feature product. The expressiveness of this formulation is evident, but the parameter count of $\mathcal{W}$ grows as $O(n^k)$, rendering full polynomial expansions impractical for all but the lowest-dimensional inputs. The multilinear tensor network framework addresses this through tensor factorization: CP decomposition expresses $\mathcal{W}$ as a sum of $R$ rank-1 tensors $\mathcal{W} = \sum_{r=1}^R \lambda_r \mathbf{a}_r^{(1)} \circ \cdots \circ \mathbf{a}_r^{(k)}$, reducing parameter count to $O(Rkn)$~[19],~[35].
+The more recent line learns the alignment end-to-end, and it is directly
+comparable to the present work. STA-Net~\cite{liu2025stanet} introduces an
+EEG-guided temporal alignment layer that uses cross-attention to resynchronize
+fNIRS features with EEG, and evaluates on the same Shin~2018 dataset used here.
+BiSTF-Net~\cite{wang2026bistf} employs an adaptive temporal alignment module
+that searches overlapping fNIRS sub-windows under a correlation-based
+objective, on a finer temporal grid than the five candidates used here.
+Cross-modal attention architectures such as MBC-ATT~\cite{li2025mbcatt}
+independently identify the requirement for temporal synchronization between the
+modalities as an unresolved limitation of their own design.
 
-Yan~\emph{et~al.}~[20] extended this formulation to EEG analysis with the residual multilinear tensor network (ResMTN), which factorizes the interaction tensor group-wise (separating electrode-space interactions from band-space interactions), adds residual connections to preserve unimodal information, and applies spectral normalization for training stability. On EEG-based seizure detection and sleep staging, ResMTN matched or exceeded the accuracy of black-box CNNs and RNNs while enabling direct inspection of learned interaction patterns. IDSRN~[21] subsequently incorporated Gumbel-Softmax gating to automatically determine the effective rank, pruning redundant components during training. The polynomial gated network~[22] treats the polynomial degree as a learnable architectural parameter, allowing the model to discover whether linear, quadratic, or cubic interactions are optimal for a given task.
+\emph{Scope of the novelty claim.} We therefore make no priority claim, either
+for observing the EEG--fNIRS latency or for learning it. What distinguishes
+DARP-Fusion is the form the delay takes rather than the fact that it is
+modelled. The offset is parameterized as an explicit distribution over a
+discrete, physiologically interpretable candidate set, so that the learned
+attention profile is directly readable as a per-subject latency estimate rather
+than as an opaque attention map, and it is coupled to a bilinear fusion
+operator whose retained components are individually inspectable. This buys
+interpretability at the cost of temporal resolution: a five-point grid at
+2-second spacing is coarser than the continuous alignment of
+STA-Net~\cite{liu2025stanet} or the finer sub-window search of
+BiSTF-Net~\cite{wang2026bistf}. Whether that trade is worth making is an
+empirical question, and Section~\ref{sec:disc} states in advance what would
+count as evidence in either direction. In the broader multimodal learning
+literature, temporal asynchrony has received sustained attention in
+audio-visual processing, where cross-modal architectures routinely accommodate
+a variable offset between streams~\cite{afouras2022}.
 
-These methods have been validated exclusively on single-modal EEG data where all features share a common temporal reference frame. Extending polynomial modeling to multimodal fusion introduces the additional challenge of temporal alignment: the interaction $\text{EEG}_i \times \text{fNIRS}_j$ is only meaningful if the two features correspond to causally related neural events. This paper addresses this challenge by coupling polynomial interaction modeling with a dedicated delay alignment stage, ensuring that the cross-modal products learned by LSRPF reflect temporally coherent rather than spuriously paired features.
+\subsection{Polynomial and Bilinear Interaction Models}
+Polynomial models construct predictions as weighted sums of multiplicative
+feature interactions. Given an input vector $\mathbf{x} \in \mathbb{R}^n$, a
+degree-$p$ polynomial network computes $y = \sum_{i_1,\dots,i_p}
+\mathcal{W}_{i_1,\dots,i_p} x_{i_1} \cdots x_{i_p}$, where the weight tensor
+$\mathcal{W}$ captures the contribution of each $p$-way feature product. The
+parameter count of $\mathcal{W}$ grows as $O(n^p)$, rendering full polynomial
+expansions impractical for all but the lowest-dimensional inputs. Tensor
+factorization addresses this: canonical polyadic (CP) decomposition expresses
+$\mathcal{W}$ as a sum of $R$ rank-1 tensors, $\mathcal{W} = \sum_{r=1}^R c_r\,
+\mathbf{a}_r^{(1)} \circ \cdots \circ \mathbf{a}_r^{(p)}$, reducing the
+parameter count to $O(Rpn)$~\cite{lu2013}. Factorization
+machines~\cite{rendle2010} instantiate the second-order case, and
+$\Pi$-nets~\cite{chrysos2020} extend the construction to deep architectures.
+
+In the multimodal setting the same factorization underlies a family of bilinear
+fusion operators: the tensor fusion network~\cite{zadeh2017} forms the full
+outer product of modality embeddings, low-rank multimodal
+fusion~\cite{liu2018lmf} and multi-modal factorized bilinear
+pooling~\cite{yu2017mfb} CP-factorize it into $R$ rank-1 terms, and
+MUTAN~\cite{benyounes2017} imposes a Tucker structure. \textbf{The interaction
+term of LSRPF (Section~\ref{sec:lsrpf}) shares this rank-1 decomposed form, and
+we do not claim the bilinear operator itself as novel.} LSRPF differs from
+these methods in two respects: a component-level gate that prunes rank-1 terms
+during training so that the retained components are individually inspectable,
+and---more importantly---the fact that its two operands are produced by the
+delay-alignment stage and are combined per time step rather than after block
+pooling. The claim of this work concerns \emph{what is multiplied}, not
+\emph{how the product is factorized}.
 
 \section{Problem Formulation and Data}
+\label{sec:data}
 
 \subsection{Task Definition}
-The primary experimental task is subject-independent binary classification of mental workload: given EEG and fNIRS recordings from a block of N-back task performance, the model must predict whether the subject was performing 0-back (low load) or 2-back (moderate-to-high load). Training and test sets are disjoint with respect to subject identity. A three-class variant (0-back, 2-back, 3-back) and a hard 2-back vs.\ 3-back binary task are included as secondary analyses.
+The primary experimental task is cross-subject binary classification of mental
+workload: given EEG and fNIRS recordings from a block of N-back task
+performance, the model must predict whether the subject was performing 0-back
+(low load) or 2-back (moderate load). Training and test sets are disjoint with
+respect to subject identity. A three-class variant (0-back, 2-back, 3-back) and
+a more difficult 2-back versus 3-back binary task are reported alongside the
+primary task; because the 2-back versus 3-back contrast is the hardest
+available in this dataset, conclusions about the relative merit of fusion
+strategies should be read primarily from it.
 
-\subsection{Shin~2018 Simultaneous EEG--NIRS Dataset}
-All principal experiments are conducted on the publicly available dataset released by Shin~\emph{et~al.}~[36], which to our knowledge remains the largest open-access simultaneous EEG--NIRS cognitive task dataset. The dataset includes 26~healthy adult subjects (age $26.2 \pm 5.3$~years, 14~male), each participating in three recording sessions separated by at least one day. Per session, subjects perform three blocks of each N-back condition (0-back, 2-back, 3-back), yielding nine blocks per condition per subject.
+\subsection{Shin~2018 Simultaneous EEG--fNIRS Dataset}
+All principal experiments are conducted on the publicly available dataset
+released by Shin \emph{et~al.}~\cite{shin2018}, which, to our knowledge,
+remains the largest open-access simultaneous EEG--fNIRS cognitive task dataset.
+The dataset comprises 26~right-handed healthy adult subjects (age
+$26.1 \pm 3.5$~years, range 17--33; 9~male, 17~female). Each subject completed
+the full protocol within a single recording visit of approximately 3.5~hours;
+the N-back experiment is organized into three sessions recorded consecutively
+within that visit rather than on separate days. Per session, subjects perform
+three blocks of each N-back condition, yielding nine blocks per condition per
+subject and 27~blocks per subject in total. The primary 0-back versus 2-back
+task therefore comprises 18~class-balanced blocks per subject and 468~blocks
+across the 26~subjects, so that each nested-LOSO outer fold trains on
+450~blocks and tests on 18.
 
-Each block follows a fixed temporal structure: a 2-second visual cue indicating the N-back level, 40~seconds of continuous task (20~letter stimuli at 2-second intervals), and 20~seconds of rest. EEG was recorded from 30~Ag/AgCl electrodes (10--20 system) at 1000~Hz. NIRS was simultaneously acquired from 36~optode channels at 10.4~Hz, covering prefrontal, frontal, motor, and parietal regions. Behavioral performance confirms the expected N-back load effect: mean accuracy was $95.2\% \pm 4.1\%$ for 0-back, $91.8\% \pm 5.3\%$ for 2-back, and $88.4\% \pm 6.7\%$ for 3-back~[36].
+Each block follows a fixed temporal structure: a 2-second instruction
+indicating the N-back level, a 40-second task period comprising 20~trials at a
+2-second stimulus-onset asynchrony (a single random digit displayed for 0.5~s
+followed by a 1.5~s fixation cross, with targets occurring on 30\% of trials),
+and a 20-second rest period. EEG was recorded with 30~active electrodes
+positioned according to the international 10-5 system at 1000~Hz, of which TP9
+served as reference and TP10 as ground, leaving 28~signal-carrying channels.
+fNIRS was simultaneously acquired with 16~sources and 16~detectors (30~mm
+separation) forming 36~channels sampled at 10.4~Hz, covering frontal
+(16~channels), motor (8~channels), parietal (8~channels), and occipital
+(4~channels) areas. Behavioral performance confirms the expected N-back load
+effect: mean accuracy was $99.0\% \pm 1.8\%$ for 0-back, $88.1\% \pm 11.1\%$
+for 2-back, and $73.5\% \pm 14.5\%$ for 3-back, with mean reaction times of
+$359 \pm 114$, $761 \pm 201$, and $833 \pm 195$~ms~\cite{shin2018}.
 
 \subsection{EEG Preprocessing and Window-Level Feature Extraction}
-Raw EEG is downsampled to 250~Hz, bandpass-filtered (0.5--45~Hz, fourth-order Butterworth), and cleaned via ICA with ICLabel-aided component rejection (average $2.8 \pm 1.1$ components removed per recording). Each 40-second task segment is partitioned into $T = 20$ consecutive 2-second windows. Within each window, average band power is extracted for $\theta$ (4--8~Hz), $\alpha$ (8--13~Hz), $\beta$ (13--30~Hz), and low $\gamma$ (30--45~Hz) using Welch's method (1-second Hamming window, 50\% overlap). The $\delta$ band is excluded due to artifact susceptibility. Band powers are log-transformed. Each block is represented as $\mathbf{X}_E \in \mathbb{R}^{20 \times 120}$ (20~windows $\times$ 30~channels $\times$ 4~bands).
+\label{sec:eegprep}
+Raw EEG (1000~Hz) is bandpass-filtered from 0.5 to 70~Hz with a fourth-order
+Butterworth applied forward and backward (zero-phase), with 48--52~Hz and
+98--102~Hz zero-phase notches to suppress European mains interference and its
+second harmonic, and is then decimated to 250~Hz using a polyphase FIR
+decimator with an anti-aliasing lowpass at 100~Hz. The upper cutoff is placed
+25~Hz above the highest analysis band so that no band is measured on the filter
+roll-off. TP9 and TP10 are excluded, leaving 28~channels, which are
+re-referenced to their common average; the data rank is reduced by one via
+principal component analysis to account for the resulting rank deficiency.
+Channels whose robust standard deviation deviates by more than 3~median
+absolute deviations from the channel median, or whose maximum correlation with
+any neighbor falls below 0.4, are marked bad and replaced by spherical spline
+interpolation. Extended-Infomax independent component analysis (ICA) is then
+computed and components assigned by ICLabel~\cite{piontonachini2019} to the
+eye, muscle, heart, line-noise, or channel-noise classes with posterior
+probability above 0.8 and brain probability below 0.2 are removed. Windows
+whose post-cleaning peak-to-peak amplitude exceeds 150~$\mu$V on any channel
+are discarded, and blocks retaining fewer than 16 valid windows are excluded.
+Counts of interpolated channels, removed components, and rejected windows are
+reported with the experimental results.
+
+Each 40-second task segment, beginning immediately after the 2-second
+instruction cue, is partitioned into $T_E = 20$ consecutive 2-second windows;
+the window length is chosen to coincide with the 2-second stimulus-onset
+asynchrony so that each window contains exactly one stimulus presentation, and
+the EEG and fNIRS window grids share a common origin at task onset. Within each
+window, power spectral density is estimated over a 4-second analysis window
+centred on the 2-second feature window, using the multitaper method with
+discrete prolate spheroidal sequence tapers, time--bandwidth product $NW = 3$
+and $K = 5$ tapers; this yields a 0.25~Hz bin spacing and 10~degrees of freedom
+per bin, against the 1~Hz bins and 4.9~degrees of freedom that a 1-second Welch
+window inside a 2-second record would permit. Average power is integrated over
+half-open intervals for $\theta$ $[4,8)$~Hz, $\alpha$ $[8,13)$~Hz, $\beta$
+$[13,30)$~Hz, and low $\gamma$ $[30,45)$~Hz, so that no bin contributes to two
+bands. The $\delta$ band is excluded because the 0.5~Hz highpass transition
+band overlaps its lower edge and because the analysis window affords too few
+independent resolution elements below 4~Hz for a stable estimate; residual
+ocular contamination is already targeted by ICLabel-guided rejection. Band
+powers are log-transformed. Each block is represented as $\mathbf{X}_E \in
+\mathbb{R}^{20 \times 112}$ (20~windows $\times$ 28~channels $\times$ 4~bands).
 
 \subsection{fNIRS Preprocessing and Window-Level Feature Extraction}
-Raw optical intensity is converted to HbO and HbR concentration changes via the modified Beer-Lambert law. A 0.01--0.2~Hz bandpass filter attenuates cardiac, respiratory, Mayer wave, and drift components. Identical 2-second windowing yields $T = 20$ windows per block. Per window, the mean HbO and mean HbR are computed per channel. Each block is $\mathbf{X}_F \in \mathbb{R}^{20 \times 72}$ (20~windows $\times$ 36~channels $\times$ 2~chromophores).
+\label{sec:fnirsprep}
+Raw optical intensities at the two system wavelengths are converted to optical
+density and then to HbO and HbR concentration changes via the modified
+Beer--Lambert law, using the 30~mm source--detector separation and a
+wavelength- and age-dependent differential pathlength factor from the general
+equation of Scholkmann and Wolf~\cite{scholkmann2013} evaluated at each
+subject's age. Channels whose scalp coupling index falls below 0.75 are
+excluded. Motion artifacts are corrected by temporal derivative distribution
+repair~\cite{fishburn2019} followed by spline interpolation of residual
+baseline shifts. A zero-phase third-order Butterworth bandpass from 0.01 to
+0.09~Hz is then applied to the continuous session recording prior to epoching,
+since a 0.01~Hz highpass has a settling time longer than a single 62-second
+block; this removes drift below 0.01~Hz, cardiac pulsation near 1~Hz, and
+respiration near 0.2--0.3~Hz.
+
+Mayer waves are centred near 0.1~Hz and therefore lie inside any passband
+extending to 0.2~Hz, so bandpass filtering alone cannot remove them. Because
+the Shin~2018 montage uses a uniform 30~mm separation and provides no
+short-separation reference channels, short-channel regression is unavailable;
+the systemic component is instead estimated as the first principal component
+across all channels within a recording and regressed out of every channel. This
+step is not optional for the present work: a residual 0.1~Hz oscillation has a
+10-second period, which spans four fifths of the candidate delay range, and
+could therefore produce lagged cross-modal structure of exactly the kind the
+alignment module is designed to detect. A dedicated control quantifying the
+sensitivity of the learned delay profiles to residual 0.08--0.12~Hz oscillation
+is specified in Section~\ref{sec:controls}.
+
+Each channel is baseline-corrected per block by subtracting the mean
+concentration over the final 5~seconds of the preceding rest period, so that
+features express change relative to a pre-task baseline rather than an absolute
+session offset. Signals are resampled from the native 10.4~Hz to 10~Hz with an
+anti-aliased polyphase filter, so that each 2-second window contains exactly
+20~samples; at 10.4~Hz a 2-second window would span a non-integer 20.8~samples.
+This resampling is applied in all experiments, not only in the cross-device
+setting. Windows are time-locked to the same task-onset trigger as the EEG
+windows but are extracted over the 40-second task segment \emph{plus the first
+10~seconds of the following rest period}, giving $T_F = 25$ windows against the
+$T_E = 20$ EEG windows. This extension is required by the delay-alignment
+stage: pairing EEG window~$t$ with fNIRS window~$t+k$ for $k$ up to 4 would
+otherwise be undefined for the final four EEG windows, and the hemodynamic
+responses evoked by the last 8~seconds of task would fall outside the analysis
+window entirely. Per window and per channel, the mean and the least-squares
+temporal slope of HbO and HbR are computed; the slope captures the rising phase
+of the hemodynamic response that a window mean discards and that the alignment
+stage is designed to exploit. Total hemoglobin is not included because it is an
+exact linear combination of HbO and HbR and is redundant under the linear
+projection preceding the fNIRS encoder. Each block is $\mathbf{X}_F \in
+\mathbb{R}^{25 \times 144}$ (25~windows $\times$ 36~channels $\times$
+2~chromophores $\times$ 2~features).
+
+The fNIRS pipeline is specified in comparable detail to the EEG pipeline
+deliberately. Because the central claim of this work concerns the temporal
+relationship between the two modalities, systemic and motion components of the
+fNIRS signal are structured on the same timescale as the evoked response and
+can masquerade as neurovascular latency; they therefore require at least as
+careful treatment as EEG artifact rejection.
 
 \subsection{Cross-Device ROI Mapping}
-For cross-device experiments between the Shin~2018 system and a Huichuang research-grade fNIRS device, a region-of-interest (ROI) mapping is applied. EEG electrodes are matched to 10--20 labels and grouped into prefrontal, central, parietal, and occipital ROIs, with channel-wise averaging within each ROI. fNIRS channels are projected to MNI152 space and assigned to PFC, motor cortex, and parietal cortex ROIs via nearest-neighbor matching. Sampling rates are aligned through linear interpolation to 10~Hz.
+\label{sec:roi}
+A single ROI vocabulary $\mathcal{R} = \{\text{prefrontal},
+\text{central/motor}, \text{parietal}, \text{occipital}\}$ is defined for both
+modalities and both devices, so that the intermediate representation used for
+cross-device transfer is well posed. EEG electrodes are assigned to
+$\mathcal{R}$ by an explicit membership table keyed on the recorded 10-5
+labels, with channel-wise averaging within each ROI. Pattern matching on 10--20
+names is not used, because the montage is a 10-5 montage containing positions
+such as AFF5h and AFF6h that have no 10--20 equivalent and would be silently
+dropped by a 10--20 lookup; the implementation asserts that every recorded
+label is assigned exactly once. fNIRS optode positions are taken as the
+midpoint of each source--detector pair, registered to the MNI152 template by
+probabilistic optode registration from cranial landmarks, and assigned to the
+ROI containing the cortical projection; the 16~frontal, 8~motor, 8~parietal and
+4~occipital channels of the Shin~2018 montage therefore all contribute, and the
+occipital channels are retained rather than discarded so that the EEG and fNIRS
+vocabularies coincide. Channels whose projection lies further than 15~mm from
+every ROI are left unassigned and excluded, and the count is reported. When a
+device does not cover an ROI, that ROI is zero-filled and accompanied by a
+binary availability indicator appended to the fusion input, so that the model
+can distinguish an absent ROI from a null response. Both devices are resampled
+onto the common 10~Hz grid defined in Section~\ref{sec:fnirsprep}.
+
+The second device is a Huichuang NirScan continuous-wave system providing
+90~fNIRS channels sampled at 11~Hz. Its channels are mapped to $\mathcal{R}$ by
+the same registration procedure, and its recordings are resampled onto the
+common 10~Hz grid. The two montages differ substantially in both channel count
+(90 versus 36) and coverage, which is precisely why the transfer operates in
+the shared ROI space rather than in either native montage.
+
+\textbf{[SLOT: source--detector separation, wavelengths, cortical coverage,
+cohort size, and ethics approval number for the NirScan recordings.]} These
+must be supplied before the cross-device results in
+Section~\ref{sec:results} can be interpreted, and the analysis is reported as
+an exploratory probe until they are.
+
+Because the ROI-mapped representation has a different dimensionality from the
+native-montage representation ($|\mathcal{R}|$ ROIs rather than 28~EEG channels
+and 36~fNIRS channels), the transferred model is a \emph{separate} DARP-Fusion
+instance trained on Shin~2018 in the shared ROI feature space; zero-shot
+transfer of the native-montage model is not architecturally possible, and its
+within-Shin ROI-space performance is reported so that the transfer drop is
+attributable to the device rather than to the change of representation.
 
 \section{DARP-Fusion Architecture}
+\label{sec:arch}
 
 \subsection{Overview}
-DARP-Fusion processes a pair of window sequences $(\mathbf{X}_E, \mathbf{X}_F)$ through four stages: dual-branch temporal encoding producing hidden sequences $\mathbf{E}, \mathbf{F} \in \mathbb{R}^{20 \times 64}$; sample-adaptive delay alignment yielding $\widetilde{\mathbf{F}}$; low-rank sparse polynomial fusion producing a single embedding $\mathbf{h} \in \mathbb{R}^{64}$; and linear classification.
+DARP-Fusion processes a pair of window sequences $(\mathbf{X}_E, \mathbf{X}_F)$
+for sample~$i$ through four stages: dual-branch temporal encoding producing
+hidden sequences $\mathbf{E}_i \in \mathbb{R}^{T_E \times d}$ and
+$\mathbf{F}_i \in \mathbb{R}^{T_F \times d}$ with $T_E = 20$, $T_F = 25$ and
+$d = 64$; sample-adaptive delay alignment yielding
+$\widetilde{\mathbf{F}}_i \in \mathbb{R}^{T_E \times d}$; low-rank sparse
+polynomial fusion producing a single embedding $\mathbf{h} \in \mathbb{R}^{d}$;
+and linear classification. Throughout, $i$ indexes task blocks and $t$ indexes
+windows.
+Figure~\ref{fig:arch} summarizes the four stages and the tensor shapes that
+connect them.
+
+\begin{figure*}[!t]
+\centering
+% Draw from the module definitions in Sections IV-B to IV-E; do not reuse
+% artwork from any other project directory.
+% \includegraphics[width=\textwidth]{figures/darpfusion_architecture.pdf}
+\figslot{\textwidth}{5.0cm}{architecture: dual-branch encoders, delay-aware
+alignment over five candidates,\\ low-rank sparse residual polynomial fusion
+per aligned time step, linear classifier}
+\caption{DARP-Fusion architecture. The EEG branch maps
+$\mathbf{X}_E \in \mathbb{R}^{20 \times 112}$ through a shared time-distributed
+projection and three causal dilated residual blocks to
+$\mathbf{E} \in \mathbb{R}^{20 \times 64}$; the fNIRS branch maps
+$\mathbf{X}_F \in \mathbb{R}^{25 \times 144}$ through a bidirectional GRU to
+$\mathbf{F} \in \mathbb{R}^{25 \times 64}$. The DAA module of
+Section~\ref{sec:daa} forms the five shifted views $\mathbf{F}^{(k)}$ of
+\eqref{eq:shift}, all of length $T_E = 20$, and mixes them with the per-sample
+weights of \eqref{eq:attn}. LSRPF (Section~\ref{sec:lsrpf}) is applied at each
+of the 20~aligned time steps and pooled afterwards; the gated rank-1 terms,
+the linear trunk, and the residual branch are summed at each step. Tensor
+shapes follow the contract in Sections~\ref{sec:eegprep}
+and~\ref{sec:fnirsprep}.}
+\label{fig:arch}
+\end{figure*}
 
 \subsection{Dual-Branch Temporal Encoding}
-The EEG branch employs a three-layer dilated TCN (dilations $[1,2,4]$, kernel size~3, LayerNorm, GELU) after linear projection to 64 dimensions. The fNIRS branch uses a single-layer bidirectional GRU (hidden size~32, projected to 64). LayerNorm is preferred over BatchNorm for stability under small cross-subject batches~[37]. Total encoder parameters: approximately 80K.
+The EEG branch applies a time-distributed linear projection
+$\mathbb{R}^{112}\!\to\!\mathbb{R}^{64}$ shared across windows, followed by
+three causal dilated residual blocks (dilations $[1,1,2]$, kernel size~3,
+64~channels throughout, left zero-padding so that $T_E$ is preserved). Each
+block computes $\mathbf{z} \leftarrow \mathbf{z} +
+\mathrm{Dropout}_{p=0.2}(\mathrm{GELU}(\mathrm{LayerNorm}(\mathrm{Conv}(
+\mathbf{z}))))$; the identity path supplies the encoder-level residual
+connection. The resulting receptive field spans 9~windows (18~s). This is a
+deliberate reduction from the $[1,2,4]$ dilation schedule that a standard
+temporal convolutional network would use: that schedule gives a 15-window
+(30~s) receptive field, so that representations 4~windows apart would share
+more than 70\% of their support and the alignment module would be asked to
+discriminate between representations that are near-identical by construction.
+The fNIRS branch applies a single-layer bidirectional gated recurrent unit
+(GRU) with input dimension 144 and hidden size~32 per direction, whose forward
+and backward states are concatenated to yield a $2 \times 32 = 64$-dimensional
+representation per window, matching the EEG branch width without an additional
+projection. LayerNorm is preferred over BatchNorm for stability under small
+cross-subject batches~\cite{ba2016}. Dropout $p = 0.2$ is applied to both
+branch outputs. The EEG branch contributes 44{,}672 parameters and the fNIRS
+branch 34{,}176, giving approximately 79{,}000 encoder parameters.
 
 \subsection{Delay-Aware Alignment}
-The DAA module operationalizes neurovascular coupling latency as a learnable alignment. Given candidate shifts $k \in K = \{0, 1, 2, 3, 4\}$ corresponding to delays $\{0, 2, 4, 6, 8\}$~seconds, a shifted fNIRS sequence is $\mathbf{F}^{(k)} = \mathbf{F}[k:T,:] \in \mathbb{R}^{(T-k) \times 64}$, with EEG truncated to $\mathbf{E}^{(k)} = \mathbf{E}[0:T-k,:]$. Per-sample attention weights are computed from temporally pooled representations via a scoring network $g_\theta$ (MLP: $2d \to d \to 1$):
-
+\label{sec:daa}
+The DAA module operationalizes hemodynamic response latency as a learnable
+alignment. Given candidate shifts $k \in K = \{0,1,2,3,4\}$, corresponding to
+delays $\{0,2,4,6,8\}$~seconds at the 2-second window resolution, the delayed
+fNIRS sequence is drawn from the extended $T_F = 25$ window sequence as
 \begin{equation}
-\alpha_{i,k} = \frac{\exp(g_\theta([\bar{\mathbf{e}}_i; \bar{\mathbf{f}}_i^{(k)}]))}{\sum_{j \in K} \exp(g_\theta([\bar{\mathbf{e}}_i; \bar{\mathbf{f}}_i^{(j)}]))},
+\mathbf{F}^{(k)}_i = \mathbf{F}_i[\,k : k + T_E,\;:\,] \in
+\mathbb{R}^{T_E \times d},
+\label{eq:shift}
 \end{equation}
+so that every candidate has the common length $T_E$, the sum below is well
+defined, and \emph{no EEG window is discarded at any candidate delay}. Row~$t$
+of $\mathbf{F}^{(k)}_i$ is the fNIRS window observed $2k$~seconds after EEG
+window~$t$; candidate~$k$ therefore hypothesizes that this later fNIRS window
+carries the hemodynamic consequence of that EEG window's neural activity, which
+is the direction required by neurovascular coupling.
 
-where $\bar{\mathbf{e}}_i = \frac{1}{T} \sum_t \mathbf{E}_i[t,:]$, $\bar{\mathbf{f}}_i^{(k)} = \frac{1}{T-k} \sum_t \mathbf{F}_i^{(k)}[t,:]$, and $[\cdot;\cdot]$ denotes concatenation. The aligned fNIRS sequence is $\widetilde{\mathbf{F}}_i = \sum_{k \in K} \alpha_{i,k} \mathbf{F}_i^{(k)} \in \mathbb{R}^{(T-4) \times 64}$, with EEG uniformly truncated. The scoring network contributes approximately 8K parameters.
+Per-sample attention weights are computed from temporally pooled
+representations by a single scoring network $g_\theta$ (a two-layer multilayer
+perceptron, $2d \to d \to 1$) whose parameters are shared across all $k \in K$,
+so that the five candidate scores are commensurable:
+\begin{equation}
+\alpha_{i,k} = \frac{\exp\!\big(g_\theta([\bar{\mathbf{e}}_i;
+\bar{\mathbf{f}}_i^{(k)}])\big)}{\sum_{j \in K}
+\exp\!\big(g_\theta([\bar{\mathbf{e}}_i; \bar{\mathbf{f}}_i^{(j)}])\big)},
+\label{eq:attn}
+\end{equation}
+where $\bar{\mathbf{e}}_i = \frac{1}{T_E} \sum_{t} \mathbf{E}_i[t,:]$ and
+$\bar{\mathbf{f}}_i^{(k)} = \frac{1}{T_E} \sum_{t} \mathbf{F}^{(k)}_i[t,:]$ are
+averaged over the same number of windows for every candidate, and
+$[\cdot\,;\cdot]$ denotes concatenation, giving $[\bar{\mathbf{e}}_i;
+\bar{\mathbf{f}}_i^{(k)}] \in \mathbb{R}^{2d}$. Note that
+$\bar{\mathbf{e}}_i$ does not depend on $k$. The aligned fNIRS sequence is
+\begin{equation}
+\widetilde{\mathbf{F}}_i = \sum_{k \in K} \alpha_{i,k}\, \mathbf{F}^{(k)}_i
+\in \mathbb{R}^{T_E \times d},
+\label{eq:aligned}
+\end{equation}
+and the EEG sequence enters the fusion layer unmodified as
+$\widetilde{\mathbf{E}}_i = \mathbf{E}_i$. The scoring network contributes
+8{,}321 parameters.
 
 \subsection{Low-Rank Sparse Residual Polynomial Fusion}
-Given globally pooled aligned representations $\mathbf{e} = \text{MeanPool}(\widetilde{\mathbf{E}})$, $\mathbf{f} = \text{MeanPool}(\widetilde{\mathbf{F}}) \in \mathbb{R}^{d}$ ($d = 64$), LSRPF constructs the fusion embedding as $\mathbf{h} = \mathbf{h}_{\text{lin}} + \mathbf{h}_{\text{poly}} + \mathbf{h}_{\text{res}}$.
-
-\textit{Linear trunk:} $\mathbf{h}_{\text{lin}} = \mathbf{W}_e \mathbf{e} + \mathbf{W}_f \mathbf{f}$, with $\mathbf{W}_e, \mathbf{W}_f \in \mathbb{R}^{d \times d}$.
-
-\textit{Low-rank second-order interactions:} Modeled as $R$ gated rank-1 bilinear terms:
+\label{sec:lsrpf}
+LSRPF is applied at every aligned time step and the result is pooled over time,
+rather than being applied to block-pooled vectors. This ordering is essential
+rather than incidental: mean pooling is invariant to a relative temporal shift
+except at the sequence boundaries, so a fusion operator consuming block-pooled
+representations would reduce the alignment of Section~\ref{sec:daa} to a
+re-weighting of edge windows, and any resulting accuracy gain would be
+attributable to edge truncation rather than to temporal registration. Writing
+$\mathbf{e}_t = \widetilde{\mathbf{E}}_i[t,:]$ and $\mathbf{f}_t =
+\widetilde{\mathbf{F}}_i[t,:]$, the fusion embedding is
 \begin{equation}
-\mathbf{h}_{\text{poly}} = \sum_{r=1}^{R} g_r \cdot \mathbf{w}_r \cdot (\mathbf{u}_r^\top \mathbf{e})(\mathbf{v}_r^\top \mathbf{f}),
+\mathbf{h} = \frac{1}{T_E}\sum_{t=1}^{T_E}
+\Big( \mathbf{h}^{\text{lin}}_t + \mathbf{h}^{\text{poly}}_t
++ \mathbf{h}^{\text{res}}_t \Big) \in \mathbb{R}^{d},
+\label{eq:fusion}
 \end{equation}
-where $\mathbf{u}_r, \mathbf{v}_r \in \mathbb{R}^d$ project each modality onto scalar scores, $\mathbf{w}_r \in \mathbb{R}^d$ maps the interaction back to embedding space, and $g_r$ is Gumbel-Sigmoid gated: $g_r = \sigma((\tilde{g}_r + \epsilon_r) / \tau)$, with $\tau$ annealed from 1.0 to 0.1~[38],~[39]. Sparsity at the component level ($R \in \{8, 16, 32\}$ gates) rather than on $d^2$ feature pairs controls overfitting.
+with the three branches defined as follows.
 
-\textit{Residual nonlinear branch:} $\mathbf{h}_{\text{res}} = \mathbf{W}_2 \cdot \text{GELU}(\mathbf{W}_1 [\mathbf{e}; \mathbf{f}] + \mathbf{b}_1) + \mathbf{b}_2$, with $\mathbf{W}_1 \in \mathbb{R}^{2d \times d}$, $\mathbf{W}_2 \in \mathbb{R}^{d \times d}$.
+\textit{Linear trunk:} $\mathbf{h}^{\text{lin}}_t = \mathbf{W}_e \mathbf{e}_t +
+\mathbf{W}_f \mathbf{f}_t$, with $\mathbf{W}_e, \mathbf{W}_f \in
+\mathbb{R}^{d \times d}$.
 
-Classification: $\hat{\mathbf{y}} = \text{softmax}(\mathbf{W}_c \mathbf{h} + \mathbf{b}_c)$. Training loss: $\mathcal{L} = \mathcal{L}_{\text{CE}} + \lambda \sum_{r=1}^R |g_r|$. Total parameters: approximately 100K.
+\textit{Low-rank second-order interactions:} modeled as $R$ gated rank-1
+bilinear terms,
+\begin{equation}
+\mathbf{h}^{\text{poly}}_t = \sum_{r=1}^{R} g_r\,
+(\mathbf{u}_r^\top \mathbf{e}_t)(\mathbf{v}_r^\top \mathbf{f}_t)\,
+\mathbf{w}_r \in \mathbb{R}^{d},
+\label{eq:poly}
+\end{equation}
+where $\mathbf{u}_r, \mathbf{v}_r \in \mathbb{R}^d$ project each modality onto
+scalar scores and $\mathbf{w}_r \in \mathbb{R}^d$ maps the interaction back to
+embedding space. Because each term is a scalar multiple of $\mathbf{w}_r$, the
+second-order contribution lies in $\operatorname{span}\{\mathbf{w}_1, \dots,
+\mathbf{w}_R\}$, a subspace of dimension at most $R \ll d$; this rank
+constraint is the structural prior that limits capacity in the small-sample
+regime, while the linear and residual branches supply the complementary
+full-rank directions. To render the gate scale identifiable, $\mathbf{u}_r,
+\mathbf{v}_r, \mathbf{w}_r$ are constrained to the unit sphere by explicit
+renormalization after each optimizer step, so that $g_r$ alone carries the
+component magnitude; without this constraint the reparameterization
+$(g_r, \mathbf{w}_r) \mapsto (g_r/c,\, c\,\mathbf{w}_r)$ would leave the
+function unchanged while reducing any penalty on $g_r$, and the set of retained
+components would be arbitrary.
+
+The gate $g_r$ is a hard-concrete relaxation with learnable logit
+$\tilde{g}_r$,
+\begin{align}
+s_r &= \sigma\!\left(\frac{\tilde{g}_r + \log u_r - \log(1-u_r)}{\tau}\right),
+\nonumber \\
+g_r &= \min\!\big(1,\, \max(0,\, s_r(\zeta - \gamma) + \gamma)\big),
+\label{eq:gate}
+\end{align}
+with $u_r \sim \mathcal{U}(0,1)$ resampled per sample, $\log u_r - \log(1-u_r)
+\sim \mathrm{Logistic}(0,1)$, $\sigma(\cdot)$ the logistic sigmoid, fixed
+$\gamma = -0.1$ and $\zeta = 1.1$, and $\tau$ annealed from 1.0 to
+0.1~\cite{jang2017, maddison2017}. The stretch-and-clip step is what permits
+exact zeros: under the plain Gumbel-Sigmoid relaxation $g_r \in (0,1)$
+strictly, so an $\ell_1$ penalty would merely shrink the gates---and its
+gradient $g_r(1-g_r)/\tau$ vanishes precisely where sparsity is
+needed---leaving no component ever pruned and undermining the retained
+component analysis. At inference the noise is dropped and the deterministic
+gate is used; a component is reported as retained when its gate is nonzero.
+
+\textit{Residual nonlinear branch:} $\mathbf{h}^{\text{res}}_t = \mathbf{W}_2\,
+\text{GELU}(\mathbf{W}_1 [\mathbf{e}_t; \mathbf{f}_t] + \mathbf{b}_1) +
+\mathbf{b}_2$, with $\mathbf{W}_1 \in \mathbb{R}^{d \times 2d}$, $\mathbf{W}_2
+\in \mathbb{R}^{d \times d}$ and $\mathbf{b}_1, \mathbf{b}_2 \in
+\mathbb{R}^{d}$, so that all three branches are conformable for summation.
+Because this branch is a universal approximator over $[\mathbf{e}_t;
+\mathbf{f}_t]$ and could in principle absorb the bilinear terms---an outcome
+the sparsity penalty actively encourages, since it penalizes only
+$\mathbf{h}^{\text{poly}}$---we apply an $\ell_2$ penalty
+$\mu\|\mathbf{h}^{\text{res}}\|_2^2$ that biases the decomposition toward the
+structured branches, and report the branch-wise variance shares
+$\rho_\bullet = \mathbb{E}[\|\mathbf{h}^{\bullet}\|_2^2] /
+\mathbb{E}[\|\mathbf{h}\|_2^2]$ on held-out folds. Interpretability claims are
+made for the retained rank-1 components only when $\rho_{\text{poly}}$ is
+non-negligible.
+
+\subsection{Classification, Loss, and Complexity}
+Classification is performed by $\hat{\mathbf{y}} = \text{softmax}(\mathbf{W}_c
+\mathbf{h} + \mathbf{b}_c)$ with $\mathbf{W}_c \in \mathbb{R}^{C \times d}$ for
+$C$ classes. The training objective is
+\begin{equation}
+\mathcal{L} = \mathcal{L}_{\text{CE}}
++ \lambda\, \mathbb{E}\big[\|\mathbf{g}\|_0\big]
++ \mu\, \|\mathbf{h}^{\text{res}}\|_2^2 ,
+\label{eq:loss}
+\end{equation}
+where the expected number of active components admits the closed
+form~\cite{louizos2018}
+\begin{equation}
+\mathbb{E}\big[\|\mathbf{g}\|_0\big] = \sum_{r=1}^{R}
+\sigma\!\left(\tilde{g}_r - \tau \log \frac{-\gamma}{\zeta}\right),
+\label{eq:l0}
+\end{equation}
+which is differentiable in $\tilde{g}_r$ and is used directly as the sparsity
+penalty. The LSRPF layer and classifier contribute 22{,}282 parameters at
+$R = 8$ and 26{,}914 at $R = 32$, so that the complete model comprises
+approximately 109{,}000 to 114{,}000 parameters for $C = 2$. The dominant
+computational costs are the temporal convolutional encoder,
+$O(L T_E \kappa d^2)$ multiply--accumulates for $L$ layers of kernel size
+$\kappa$, and the DAA module, which evaluates $|K| = 5$ candidate poolings at
+$O(|K| T_E d)$ plus $O(|K| d^2)$ for $g_\theta$. Measured forward-pass cost,
+single-block inference latency, and peak memory are reported with the
+experimental results, since the passive-BCI applications motivating this work
+are latency-sensitive.
 
 \section{Experimental Design}
+\label{sec:design}
 
 \subsection{Nested Leave-One-Subject-Out Protocol}
-The \emph{outer loop} executes 26~iterations, holding out one subject per iteration. The \emph{inner loop} performs LOSO over the 25~training subjects for hyperparameter selection. ICA components and $z$-score normalization parameters are computed exclusively on the training set. All blocks of a given subject are assigned to the same outer fold. A within-subject block-wise split (80/20\%) is evaluated as a leakage quantification control.
+\label{sec:loso}
+The \emph{outer loop} executes 26~iterations, holding out one subject per
+iteration; all 18~blocks of the held-out subject form the test set. The
+\emph{inner loop} performs subject-grouped 5-fold cross-validation over the
+25~training subjects, selecting the hyperparameter configuration that maximizes
+mean inner-fold balanced accuracy. Grouping is at the subject level, so no
+subject contributes blocks to both an inner-training and an inner-validation
+partition. This replaces an inner LOSO design, which would require
+$26 \times 25 \times 9 = 5{,}850$ selection fits per model at essentially the
+same selection variance; the grouped design requires
+$26 \times 5 \times 9 = 1{,}170$ selection fits plus $26 \times 3 = 78$ outer
+refits. The full experimental matrix and its measured wall-clock cost are
+reported with the results.
 
-\subsection{Baselines}
-The following methods are compared: EEG+sLDA, fNIRS+sLDA, Early Fusion+SVM, Late Fusion, Cross-Attention Fusion~[16], Polynomial Fusion (LSRPF without DAA), and three DARP-Fusion ablation variants (w/o DAA, w/o LSRPF, w/o sparsity).
+Early stopping never observes the held-out subject. Within the inner loop, the
+inner-validation fold supplies the stopping criterion (inner-fold balanced
+accuracy, patience~30, maximum 200~epochs). For the outer refit the epoch count
+is fixed to the median best epoch across that iteration's five inner folds, so
+that no validation data are required and the held-out subject is touched
+exactly once, at test time.
+
+\emph{What is and is not a leakage pathway.} We distinguish preprocessing
+operations that are fold-dependent from those that are not. ICA with
+ICLabel-aided rejection is fitted independently within each recording: an
+unmixing matrix encodes recording-specific volume conduction and artifact
+topographies and cannot meaningfully be transported across subjects. Because
+this step is unsupervised, uses no class labels, and uses no data from any
+other subject, it cannot transmit information across the train/test boundary,
+and performing it outside the cross-validation loop is correct rather than
+permissive. The same holds for the modified Beer--Lambert conversion, the
+fixed-coefficient filters, and the multitaper band-power extraction, none of
+which estimate parameters from data. The single fold-dependent operation is
+feature standardization: channel- and band-wise $z$-score parameters are
+estimated on the 25~training subjects only and applied unchanged to the
+held-out subject. We deliberately avoid transductive per-subject
+standardization of the test subject so that the protocol remains valid in a
+single-pass deployment setting.
+
+\subsection{Protocol Ladder for Leakage Quantification}
+\label{sec:ladder}
+To quantify how much of the performance reported under permissive protocols is
+attributable to leakage rather than to generalization, three protocols are
+evaluated on identical features and identical model configurations.
+\emph{(i)~Window-level random split}: the 2-second windows of every block are
+pooled across subjects and split 80/20 at random, so that windows from the same
+block appear in both partitions; this reproduces the protocol criticized in
+Section~\ref{sec:intro}. \emph{(ii)~Within-subject block-wise split}: whole
+blocks of a subject are split 80\%~train / 20\%~test, repeated over 20~random
+partitions and averaged, stratified by condition and session, removing
+within-block temporal leakage but retaining subject identity.
+\emph{(iii)~Cross-subject nested LOSO}, as above. The difference
+(i)~$-$~(ii) isolates within-block temporal leakage and (ii)~$-$~(iii) isolates
+subject-identity leakage. Because the three protocols differ in training-set
+size, a size-matched variant of~(iii) is also reported so that the leakage
+estimate is not confounded with sample size. Protocol~(ii) pools blocks across
+all three sessions and is therefore not session-independent; it is reported
+only as a control. One caveat is specific to the within-subject controls: the
+0.01~Hz fNIRS highpass has an effective memory exceeding the 62-second block
+duration, so continuous filtering couples temporally adjacent blocks; those
+controls are therefore also reported with block-wise filtering applied
+independently to each block, and the difference is treated as an upper bound on
+that artifact.
+
+\subsection{Baselines and Tuning Parity}
+Baselines span four families. \emph{Single-modal shallow}: EEG~+~sLDA and
+fNIRS~+~sLDA on the same features. \emph{Single-modal deep}:
+EEGNet~\cite{lawhern2018} and TSception~\cite{ding2023} on the EEG branch and
+the bidirectional GRU encoder alone on the fNIRS branch, establishing what each
+modality yields under a modern architecture rather than only under a linear
+classifier. \emph{Conventional fusion}: Early Fusion~+~SVM, Late Fusion with
+learned decision weights, and Concatenation~+~MLP at parameter count matched to
+DARP-Fusion, which isolates the contribution of the polynomial interaction
+structure from raw capacity. \emph{Modern fusion}: cross-modal attention
+fusion, low-rank multimodal fusion~\cite{liu2018lmf} and the tensor fusion
+network~\cite{zadeh2017} as the closest structural relatives of LSRPF, and a
+fixed-delay shifted-concatenation control in which fNIRS is shifted by a single
+global 4-second offset---the cheapest possible competitor to a learned delay.
+Note that Polynomial Fusion without DAA is by construction identical to the
+DARP-Fusion \emph{w/o DAA} ablation and is therefore reported once, in
+Table~\ref{tab:ablation}, rather than twice.
+
+Every baseline is tuned inside the same inner cross-validation loop as the
+proposed model, with a hyperparameter grid of comparable cardinality, the same
+three seeds, the same early-stopping rule, the same features, and the same
+standardization. No baseline hyperparameter is chosen using outer-fold test
+data, and deep baselines are additionally reported at matched parameter budget.
+
+\subsection{Controls Separating Alignment from Its Confounds}
+\label{sec:controls}
+The DAA ablation is not a clean manipulation of temporal alignment: removing
+the module removes the shift, an $8$K-parameter nonlinear scoring pathway, and
+a convex mixture over five sequence variants whose variance-reduction effect is
+independent of delay. Four controls are therefore reported alongside it, and
+the alignment interpretation is advanced only if the full model exceeds all
+four. \emph{(a)~Parameter-matched}: the scoring network is retained but applied
+to five copies of the unshifted fNIRS sequence, holding capacity and mixture
+structure fixed while removing the shift. \emph{(b)~Reverse-delay}: candidates
+$k \in \{0,-1,-2,-3,-4\}$ shift fNIRS \emph{backward} relative to EEG, which is
+physiologically impossible; a comparable gain would indicate an artifact rather
+than neurovascular alignment. \emph{(c)~Shift-permutation}: the assignment of
+candidate delays to shifted sequences is randomized within each mini-batch,
+destroying the physiological ordering of the candidate set while preserving all
+other computation. \emph{(d)~Mayer-band control}: the experiment is repeated
+with an additional 0.08--0.12~Hz band-stop applied to all fNIRS channels,
+bounding the contribution of residual systemic vasomotion to the learned delay
+profiles.
 
 \subsection{Implementation Details}
-All models are implemented in PyTorch and trained with AdamW (lr~$= 10^{-3}$, weight decay~$= 10^{-4}$, batch size~32, 200~epochs, early stopping patience~30). $R \in \{8, 16, 32\}$ and $\lambda \in \{10^{-4}, 10^{-3}, 10^{-2}\}$ are selected via inner CV. $\tau$ annealed: 1.0 $\to$ 0.1. Three independent runs with different seeds. Balanced accuracy and macro-F1 reported as mean $\pm$ SD over 26~folds. Wilcoxon signed-rank test with Holm-Bonferroni correction for pairwise comparisons; Friedman test with Nemenyi post-hoc for multi-model comparisons.
+All models are implemented in PyTorch and trained with AdamW (learning rate
+$10^{-3}$, weight decay $10^{-4}$, batch size~32, at most 200~epochs). The
+rank $R \in \{8,16,32\}$ and the sparsity weight $\lambda \in \{10^{-4},
+10^{-3}, 10^{-2}\}$ are selected per fold by inner cross-validation; the
+optimizer settings, encoder widths, temperature schedule, and candidate delay
+set $D$ are fixed a priori from physiological considerations and from pilot
+runs on a development subset of subjects excluded from all reported folds. We
+state this explicitly because architectural choices made after inspecting the
+evaluation data constitute a selection bias that nested cross-validation cannot
+correct. The Gumbel temperature follows an exponential schedule reaching
+$\tau = 0.1$ at epoch~100 and held constant thereafter, and early stopping is
+disabled until $\tau$ reaches its floor so that all folds report retained
+components under an identical gate regime. Seeds $\{0,1,2\}$ are fixed for
+Python, NumPy, and PyTorch with deterministic algorithms enabled; software and
+hardware versions and total compute are reported with the results.
+
+\emph{Metrics.} Each held-out subject contributes 18~blocks, 9~per class, so
+the test set is exactly balanced and balanced accuracy (BA) coincides
+numerically with raw accuracy; BA is reported for comparability with the
+imbalanced three-class secondary task, and chance level is therefore 50.0\%.
+Because each fold contains 18~blocks, per-fold BA is quantized in steps of
+$1/18 = 5.56$~percentage points, which is accounted for in the tie handling of
+the significance tests and precludes interpreting fold-level differences below
+that granularity. We report per model: mean BA and macro-F1 with the
+between-subject standard deviation (SD) and a 95\% bias-corrected bootstrap
+confidence interval over the 26~subjects; the area under the ROC curve on the
+pooled 468~block-level decision scores; the pooled confusion matrix with
+per-class recall; and the full per-subject BA distribution, since cross-subject
+BCI performance is often bimodal and a mean alone cannot distinguish a
+uniformly moderate model from one that succeeds on a subset of subjects and
+fails at chance on the rest.
+
+\emph{Statistical analysis.} The unit of analysis is the outer fold,
+$n = 26$. The three seed runs are averaged within each fold \emph{before} any
+test, so that each model contributes exactly 26~values per metric. The
+confirmatory analysis is a Friedman omnibus test over models $\times$ folds on
+BA; if it rejects at $\alpha = 0.05$, post-hoc two-sided Wilcoxon signed-rank
+tests compare DARP-Fusion against each competitor as a control classifier, with
+Holm correction over those comparisons~\cite{demsar2006}. All-pairs comparisons
+are reported as descriptive only. Ties are handled by Pratt's method rather
+than discarded, and their number is reported, because per-fold BA is quantized.
+Effect sizes are reported as matched-pairs rank-biserial correlations with 95\%
+bootstrap intervals. We note explicitly that LOSO folds are not fully
+independent---any two folds share 24 of 25~training subjects, and significance
+tests applied to overlapping cross-validation partitions have inflated Type~I
+error rates~\cite{dietterich1998, nadeau2003}. Test sets are disjoint, which
+limits but does not eliminate this inflation, and the Nadeau--Bengio variance
+correction does not apply to leave-one-out designs. The primary inferential
+claim therefore rests on a subject-level permutation test ($10^4$ permutations
+of model labels within subject), with a mixed-effects logistic regression of
+per-block correctness on model, with a random intercept per subject, as a
+secondary confirmatory analysis that uses all 468~block-level outcomes rather
+than 26~fold means. We pre-specify a smallest effect size of interest of
+3~percentage points of BA, below the level at which a more complex architecture
+would be worth adopting; differences smaller than this are reported as
+inconclusive even when nominally significant.
+
+\emph{Multiplicity.} Exactly one confirmatory hypothesis is designated: that
+DARP-Fusion exceeds the strongest fusion baseline in BA on the 0-back versus
+2-back task under nested LOSO. A second pre-specified confirmatory family
+comprises the three ablation contrasts, Holm-corrected within that family. All
+remaining analyses in Section~\ref{sec:additional} are declared exploratory,
+their $p$-values reported uncorrected and labelled as such, and no claim in the
+Discussion rests on them alone.
 
 \subsection{Additional Analysis Dimensions}
-Ablation (DAA, LSRPF, sparsity); fixed vs.\ learned delay; cross-session (train S1+S2, test S3); robustness (per-subject bounds, additive Gaussian noise at SNR~$= 20, 10, 5$~dB); interpretability (retained component analysis, projection vector visualization, per-subject delay profiles); cross-device (zero-shot, few-shot with $n \in \{1, 3\}$ calibration blocks, device-specific upper bound on Huichuang data).
+\label{sec:additional}
+Beyond the main comparison, six further analyses are performed.
+\begin{itemize}
+    \item \textbf{Component ablation.} The DAA module, the LSRPF layer, the
+    residual branch, and the sparsity gate are removed in isolation, each
+    accompanied by the controls of Section~\ref{sec:controls}.
+    \item \textbf{Fixed versus learned delay.} The learned weighting is
+    compared against models trained with each delay in $\{0,2,4,6,8\}$~seconds
+    held fixed, isolating the benefit of sample-adaptive alignment from that of
+    delay compensation per se.
+    \item \textbf{Within-visit session generalization.} Models are trained on
+    sessions~1 and~2 and tested on session~3, with all three assignments
+    rotated and averaged. Because the three sessions were recorded consecutively
+    within a single visit with no re-montaging, this quantifies within-day
+    temporal drift rather than across-day session transfer, and is labelled
+    accordingly.
+    \item \textbf{Robustness.} Per-subject performance bounds are reported
+    alongside accuracy under additive white Gaussian noise injected into the raw
+    time series at inference only, per channel, at signal-to-noise ratios of 20,
+    10, and 5~dB, averaged over 20~noise realizations per fold without
+    retraining.
+    \item \textbf{Interpretability.} The surviving polynomial components are
+    analysed through their gate values and branch-wise variance shares, the
+    projection vectors $\mathbf{u}_r$ and $\mathbf{v}_r$ are visualized as
+    channel topographies, and per-subject delay attention profiles are tested
+    against an explicit null (Section~\ref{sec:disc-delay}).
+    \item \textbf{Cross-device transfer.} Zero-shot transfer in the shared ROI
+    space is evaluated, followed by few-shot calibration with $n \in \{1,3\}$
+    blocks drawn uniformly at random per target subject, stratified by
+    condition, excluded from that subject's test set, and repeated over
+    20~draws, against a device-specific model as an upper bound.
+\end{itemize}
 
 \section{Results}
-\emph{Results will be populated upon experimental completion. Expected comparisons encompass: (i)~main 0-back vs.~2-back results under subject-wise and block-wise protocols; (ii)~ablation contributions; (iii)~fixed vs.~learned delay; (iv)~cross-session degradation; (v)~interpretability visualizations; (vi)~cross-device transfer performance. Placeholder tables are provided in Tables~\ref{tab:main} and~\ref{tab:ablation}.}
+\label{sec:results}
 
-\begin{table}[ht]
+\textbf{[SLOT-NOTE: every numeric cell in this section is a placeholder. Delete
+this note, and grep for ``[SLOT'' to confirm that no marker survives, before
+submission.]}
+
+\subsection{Data Yield and Computational Cost}
+\label{sec:res-yield}
+This subsection reports how much data survived preprocessing and what the model
+costs to run, both of which condition every comparison that follows.
+\textbf{[SLOT: interpolated EEG channels per recording, mean and range.]}
+\textbf{[SLOT: ICA components rejected per recording, mean and range, by
+ICLabel class.]}
+\textbf{[SLOT: windows rejected at the 150~$\mu$V criterion, count and
+percentage of the 9{,}360 primary-task windows.]}
+\textbf{[SLOT: blocks excluded for retaining fewer than 16 valid windows, count
+out of 468, and the resulting per-fold test-set size where it departs from 18.]}
+\textbf{[SLOT: fNIRS channels excluded at scalp coupling index below 0.75, mean
+and range per recording.]}
+\textbf{[SLOT: fNIRS channels left unassigned by the ROI mapping of
+Section~\ref{sec:roi}, count.]}
+\textbf{[SLOT: forward-pass multiply--accumulates, single-block inference
+latency, and peak memory.]}
+\textbf{[SLOT: wall-clock cost of the full experimental matrix, and the
+software and hardware versions.]}
+
+\subsection{Main Comparison under Nested LOSO}
+\label{sec:res-main}
+Table~\ref{tab:main} reports 0-back versus 2-back balanced accuracy and
+macro-F1 for all baselines and for DARP-Fusion under the nested
+leave-one-subject-out protocol of Section~\ref{sec:loso}, and
+Figure~\ref{fig:persubject} shows the corresponding per-subject distribution
+over the 26~outer folds.
+\textbf{[SLOT: DARP-Fusion BA and macro-F1, mean $\pm$ SD with the 95\%
+bias-corrected bootstrap interval.]}
+\textbf{[SLOT: identity of the strongest baseline and the margin over it in
+percentage points.]}
+\textbf{[SLOT: Friedman omnibus statistic and $p$.]}
+\textbf{[SLOT: Holm-corrected Wilcoxon $p$ against that baseline, with the
+matched-pairs rank-biserial correlation and its 95\% interval.]}
+\textbf{[SLOT: subject-level permutation test $p$ over $10^4$ permutations, and
+the mixed-effects logistic regression coefficient on model with its interval.]}
+\textbf{[SLOT: number of ties and the count handled by Pratt's method.]}
+\textbf{[SLOT: number of the 26~subjects at or above the 13/18 one-sided
+binomial threshold.]}
+\textbf{[SLOT: whether the margin reaches the pre-specified 3~pp smallest
+effect of interest.]}
+\textbf{[SLOT: minimum, median and maximum per-subject BA, and the number of
+folds at or below chance.]}
+
+\begin{table*}[!t]
 \centering
-\caption{0-back vs.\ 2-back Classification (Nested LOSO, Mean $\pm$ SD)}
+\caption{0-back versus 2-back classification under the nested
+leave-one-subject-out protocol. Values are mean $\pm$ SD over $n = 26$ folds
+(468~blocks, 234~per class; each fold tests 18~blocks, so per-fold balanced
+accuracy is quantized to multiples of 5.56~percentage points). The 95\%
+interval is a bias-corrected bootstrap interval over the 26~subjects; AUC is
+computed on the pooled 468~block-level decision scores. Chance level is 50.0\%.
+$p$ is a two-sided Wilcoxon signed-rank test against DARP-Fusion with Holm
+correction within this family. Best value in each column is shown in bold.}
 \label{tab:main}
-\begin{tabular}{lcc}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lccccc}
 \toprule
-\textbf{Model} & \textbf{BA (\%)} & \textbf{Macro-F1 (\%)} \\
+\textbf{Model} & \textbf{BA (\%)} & \textbf{95\% CI (\%)} &
+\textbf{Macro-F1 (\%)} & \textbf{AUC} & $p$ \\
 \midrule
-EEG + sLDA          & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-fNIRS + sLDA        & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-Early Fusion + SVM  & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-Late Fusion         & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-Cross-Attention     & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-Polynomial (no DAA) & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-DARP w/o DAA        & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-DARP w/o LSRPF      & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-DARP w/o sparsity   & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
-\textbf{DARP-Fusion} & \textbf{--.-- $\pm$ --.--} & \textbf{--.-- $\pm$ --.--} \\
+\multicolumn{6}{l}{\emph{Single-modal shallow}} \\
+EEG + sLDA                  & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+fNIRS + sLDA                & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+\multicolumn{6}{l}{\emph{Single-modal deep}} \\
+EEGNet                      & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+TSception                   & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+fNIRS BiGRU encoder         & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+\multicolumn{6}{l}{\emph{Conventional fusion}} \\
+Early Fusion + SVM          & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Late Fusion                 & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Concatenation + MLP         & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+\multicolumn{6}{l}{\emph{Modern fusion}} \\
+Cross-Attention Fusion      & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Low-Rank Fusion (LMF)       & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Tensor Fusion Network       & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Fixed 4\,s Shift + Concat   & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & --.-- \\
+\midrule
+\textbf{DARP-Fusion}        & --.-- $\pm$ --.-- & [--.--, --.--] & --.-- $\pm$ --.-- & --.-- & ---   \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[!t]
+\centering
+% Regenerate from the 26 nested-LOSO outer folds; do not reuse artwork from any
+% other project directory.
+% \includegraphics[width=\columnwidth]{figures/darpfusion_per_subject_ba.pdf}
+\figslot{\columnwidth}{4.6cm}{per-subject balanced accuracy,\\ 26 outer folds}
+\caption{Per-subject balanced accuracy across the 26~nested leave-one-subject-out
+outer folds for DARP-Fusion and the strongest fusion baseline. Each subject
+contributes one point per model, paired across models; the horizontal line marks
+the 50.0\% chance level and the shaded band marks the 5.56~percentage-point
+quantization of per-fold balanced accuracy. The distribution is shown rather
+than summarized because a mean cannot distinguish a uniformly moderate model
+from one that succeeds on a subset of subjects and performs at chance on the
+rest.}
+\label{fig:persubject}
+\end{figure}
+
+\subsection{Secondary Tasks}
+\label{sec:res-secondary}
+Table~\ref{tab:secondary} reports the three-class 0-back versus 2-back versus
+3-back task and the 2-back versus 3-back contrast, which
+Section~\ref{sec:data} identifies as the hardest available in this dataset and
+therefore as the contrast from which the relative merit of fusion strategies is
+read primarily.
+\textbf{[SLOT: DARP-Fusion BA and macro-F1 on the three-class task, and the
+margin over the strongest baseline.]}
+\textbf{[SLOT: DARP-Fusion BA and macro-F1 on 2-back versus 3-back, and the
+margin over the strongest baseline.]}
+\textbf{[SLOT: pooled confusion matrix and per-class recall for the three-class
+task, in particular the 2-back versus 3-back confusion rate.]}
+\textbf{[SLOT: whether the ordering of models on 2-back versus 3-back agrees
+with the ordering on the primary task.]}
+\textbf{[SLOT: uncorrected $p$ values, labelled exploratory per
+Section~\ref{sec:design}.]}
+
+\begin{table*}[!t]
+\centering
+\caption{Secondary tasks under the same nested leave-one-subject-out protocol
+($n = 26$ folds). The three-class task uses all 27~blocks per subject
+(9~per condition) and the 2-back versus 3-back task uses 18~blocks per subject
+(9~per class). Chance level is 33.3\% for the three-class task and 50.0\% for
+2-back versus 3-back. Analyses in this table are exploratory in the sense of
+Section~\ref{sec:design}: $p$ values are uncorrected and no claim in the
+Discussion rests on them alone.}
+\label{tab:secondary}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{\textbf{0/2/3-back (3-class)}}
+& \multicolumn{2}{c}{\textbf{2-back vs.\ 3-back}} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+\textbf{Model} & \textbf{BA (\%)} & \textbf{Macro-F1 (\%)}
+               & \textbf{BA (\%)} & \textbf{Macro-F1 (\%)} \\
+\midrule
+EEG + sLDA                  & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+fNIRS + sLDA                & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+EEGNet                      & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Concatenation + MLP         & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Cross-Attention Fusion      & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Low-Rank Fusion (LMF)       & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Fixed 4\,s Shift + Concat   & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+\midrule
+\textbf{DARP-Fusion}        & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Quantifying Subject-Level Leakage}
+\label{sec:res-leakage}
+Table~\ref{tab:leakage} reports balanced accuracy for identical features and
+identical model configurations under the three protocols of the ladder in
+Section~\ref{sec:ladder}, together with the size-matched variant and the two
+leakage components it isolates.
+\textbf{[SLOT: BA under the window-level random split.]}
+\textbf{[SLOT: BA under the within-subject block-wise split, and under the same
+split with block-wise fNIRS filtering.]}
+\textbf{[SLOT: BA under cross-subject nested LOSO, and under the size-matched
+variant.]}
+\textbf{[SLOT: within-block temporal leakage in percentage points, (i) minus
+(ii).]}
+\textbf{[SLOT: subject-identity leakage in percentage points, (ii) minus the
+size-matched (iii).]}
+\textbf{[SLOT: the share of the (ii) minus (iii) difference attributable to
+training-set size, that is, the difference between (iii) and its size-matched
+variant.]}
+\textbf{[SLOT: the upper bound on the continuous-filtering artifact, that is,
+the difference between (ii) and (ii-b).]}
+\textbf{[SLOT: the range of published EEG--fNIRS workload accuracies that this
+calibration places in context, stated without adding uncited comparisons.]}
+
+\begin{table*}[!t]
+\centering
+\caption{Protocol ladder. All rows use identical features, identical model
+configurations, and identical hyperparameter grids; only the partitioning rule
+differs. Protocol~(ii) pools blocks across all three sessions and is reported
+as a control rather than as a session-independent estimate. Protocol~(ii-b)
+repeats~(ii) with the 0.01--0.09~Hz fNIRS bandpass applied independently to each
+block, bounding the coupling that continuous filtering induces between
+temporally adjacent blocks. Protocol~(iii-sm) subsamples the training set
+of~(iii) to the size of~(ii) so that the leakage estimate is not confounded with
+sample size. The two rows below the second rule quantify the two leakage
+components separately.}
+\label{tab:leakage}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Protocol} & \textbf{Test unit} & \textbf{Subject-disjoint} &
+\textbf{Train units} & \textbf{BA (\%)} & \textbf{Macro-F1 (\%)} \\
+\midrule
+(i) Window-level random 80/20              & 2-s window & No  & --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+(ii) Within-subject block-wise, 20 repeats & block      & No  & --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+(ii-b) As (ii), block-wise fNIRS filtering & block      & No  & --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+(iii) Cross-subject nested LOSO            & block      & Yes & --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+(iii-sm) As (iii), size-matched to (ii)    & block      & Yes & --.-- & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+\midrule
+\multicolumn{4}{l}{Within-block temporal leakage, (i) $-$ (ii), in pp}       & --.-- & --.-- \\
+\multicolumn{4}{l}{Subject-identity leakage, (ii) $-$ (iii-sm), in pp}       & --.-- & --.-- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Component Ablation and Alignment Controls}
+\label{sec:res-ablation}
+Table~\ref{tab:ablation} removes each component in isolation and reports the
+four controls of Section~\ref{sec:controls} alongside the DAA ablation.
+\textbf{[SLOT: $\Delta$BA and Holm-corrected $p$ for w/o DAA, w/o LSRPF, w/o
+residual branch, and w/o sparsity.]}
+\textbf{[SLOT: $\Delta$BA for the parameter-matched, reverse-delay,
+shift-permutation and Mayer-band controls.]}
+\textbf{[SLOT: whether the full model exceeds all four controls, stated as met
+or not met, which is the condition under
+Section~\ref{sec:disc-delay} for the alignment reading.]}
+\textbf{[SLOT: the residual attributable to alignment, that is, the full model
+minus the strongest of the four controls, in percentage points.]}
+\textbf{[SLOT: whether any single ablation contrast reaches the 3~pp smallest
+effect of interest.]}
+
+\subsection{Fixed versus Learned Delay}
+\label{sec:res-delay}
+Table~\ref{tab:delay} compares the learned weighting against models trained with
+each candidate delay held fixed, and Figure~\ref{fig:fixedvslearned} shows the
+same comparison per fold.
+\textbf{[SLOT: BA at each fixed delay of 0, 2, 4, 6 and 8~s.]}
+\textbf{[SLOT: which fixed delay is strongest, and whether it lies inside the
+canonical 4--6~s range.]}
+\textbf{[SLOT: BA for the learned DAA and its margin over the best single fixed
+delay, in percentage points.]}
+\textbf{[SLOT: the gap between the learned weighting and the per-fold oracle
+choice of fixed delay, which bounds what sample-adaptivity can recover.]}
+\textbf{[SLOT: number of folds on which the learned model exceeds the best
+single fixed delay.]}
+
+\subsection{Within-Visit Session Generalization}
+\label{sec:res-session}
+Table~\ref{tab:session} reports the three session rotations. Because the three
+sessions of Shin~2018 were recorded consecutively inside a single visit of
+approximately 3.5~hours with no re-montaging, this analysis measures
+within-visit temporal drift and is labelled accordingly; it is not a
+cross-session or cross-day transfer result.
+\textbf{[SLOT: BA for each of the three rotations and their mean.]}
+\textbf{[SLOT: the drop relative to the all-session model in percentage
+points.]}
+\textbf{[SLOT: whether the three rotations are mutually consistent or whether
+one session behaves differently from the other two.]}
+\textbf{[SLOT: the elapsed time between the first and last session of a visit,
+which sets the drift interval this number describes.]}
+
+\subsection{Robustness to Additive Noise}
+\label{sec:res-noise}
+Table~\ref{tab:noise} reports balanced accuracy under additive white Gaussian
+noise injected per channel into the raw time series at inference only, without
+retraining, together with the per-subject bounds at each level.
+\textbf{[SLOT: BA at 20, 10 and 5~dB SNR and the degradation from clean in
+percentage points.]}
+\textbf{[SLOT: the SNR at which BA falls below the strongest clean baseline.]}
+\textbf{[SLOT: minimum and maximum per-subject BA at each level.]}
+\textbf{[SLOT: whether the degradation profile of DARP-Fusion differs from that
+of the strongest fusion baseline under identical noise realizations.]}
+
+\subsection{Interpretability of the Retained Components}
+\label{sec:res-interp}
+Figure~\ref{fig:components} shows the retained rank-1 components with the
+channel topographies of their projection vectors, and
+Figure~\ref{fig:delayprofiles} shows the per-subject delay attention profiles
+over the five candidates. The criteria that separate a physiological reading
+from a null reading are fixed in Section~\ref{sec:disc-delay} and
+Section~\ref{sec:disc-interp} in advance, and the outcome is reported against them
+either way.
+\textbf{[SLOT: number of retained components out of $R$, per fold, mean and
+range.]}
+\textbf{[SLOT: branch-wise variance shares $\rho_{\text{lin}}$,
+$\rho_{\text{poly}}$, $\rho_{\text{res}}$ on held-out folds.]}
+\textbf{[SLOT: content criterion --- where the dominant components place their
+largest EEG and fNIRS projection mass, against the mass expected from a
+uniformly drawn projection vector, stated as met or not met.]}
+\textbf{[SLOT: necessity criterion --- $\Delta$BA from zeroing the dominant
+components at test time, against the fold-to-fold SD, stated as met or not
+met.]}
+\textbf{[SLOT: specificity criterion --- the retention-frequency matrix across
+folds and seeds, and the corresponding matrix from the label-permuted refit,
+stated as met or not met.]}
+\textbf{[SLOT: per-subject modal delay counts and the binomial test against
+$p_0 = 0.4$, with its $p$ value.]}
+\textbf{[SLOT: number of subjects with a flat or bimodal delay profile.]}
+\textbf{[SLOT: failure analysis --- whether low-performing folds are
+characterized by high component-rejection counts, flat or bimodal delay
+profiles, or low behavioral N-back accuracy.]}
+
+\subsection{Cross-Device Transfer Probe}
+\label{sec:res-device}
+Table~\ref{tab:device} reports zero-shot and few-shot transfer in the shared ROI
+feature space of Section~\ref{sec:roi}, against a device-specific model as an
+upper bound and against the within-Shin ROI-space model as the reference from
+which the transfer drop is measured. This is an exploratory feasibility
+indication rather than a generalization claim.
+\textbf{[SLOT: second-device specification --- channel count, source--detector
+separation, wavelengths, sampling rate, cortical coverage, cohort size, and
+ethics approval, as required by Section~\ref{sec:roi}.]}
+\textbf{[SLOT: within-Shin BA in the ROI feature space, and its drop relative
+to the native-montage model of Table~\ref{tab:main}, which is the cost of the
+ROI reduction alone.]}
+\textbf{[SLOT: zero-shot BA on the second device and the drop from the ROI-space
+reference.]}
+\textbf{[SLOT: few-shot BA at $n = 1$ and $n = 3$ calibration blocks, averaged
+over 20~draws, with the SD across draws.]}
+\textbf{[SLOT: device-specific upper bound and the remaining gap at $n = 3$.]}
+
+\begin{table}[!t]
+\centering
+\caption{Ablation study and alignment controls under the nested
+leave-one-subject-out protocol ($n = 26$ folds). $\Delta$BA is the change in
+balanced accuracy relative to the full model, in percentage points; negative
+values indicate that removing the component degrades performance. ``---''
+denotes the reference configuration, for which $\Delta$BA and $p$ are
+undefined. $p$ is Holm-corrected within the ablation family of
+Section~\ref{sec:design}; the four controls are exploratory and their $p$
+values are uncorrected.}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Configuration} & \textbf{BA (\%)} & \textbf{$\Delta$BA} & $p$ \\
+\midrule
+DARP-Fusion (full)        & --.-- & ---   & ---   \\
+\quad w/o DAA             & --.-- & --.-- & --.-- \\
+\quad w/o LSRPF           & --.-- & --.-- & --.-- \\
+\quad w/o residual branch & --.-- & --.-- & --.-- \\
+\quad w/o sparsity        & --.-- & --.-- & --.-- \\
+\midrule
+Parameter-matched control & --.-- & --.-- & --.-- \\
+Reverse-delay control     & --.-- & --.-- & --.-- \\
+Shift-permutation control & --.-- & --.-- & --.-- \\
+Mayer-band control        & --.-- & --.-- & --.-- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\begin{table}[ht]
+\begin{table}[!t]
 \centering
-\caption{Ablation Study (Subject-wise LOSO)}
-\label{tab:ablation}
-\begin{tabular}{lcc}
+\caption{Fixed versus learned delay on the 0-back versus 2-back task under
+nested leave-one-subject-out ($n = 26$ folds). Each fixed-delay row replaces the
+DAA mixture of \eqref{eq:aligned} with the single shift indicated, leaving all
+other computation unchanged. The oracle row selects, per fold, the best fixed
+delay using that fold's test data and is therefore an upper bound on
+non-adaptive delay compensation rather than an achievable model. $\Delta$BA is
+relative to the learned DAA, in percentage points.}
+\label{tab:delay}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
 \toprule
-\textbf{Configuration} & \textbf{BA (\%)} & \textbf{$\Delta$ BA} \\
+\textbf{Configuration} & \textbf{BA (\%)} & \textbf{$\Delta$BA} & $p$ \\
 \midrule
-DARP-Fusion (Full)       & --.-- & ---   \\
--- w/o DAA               & --.-- & --.-- \\
--- w/o LSRPF             & --.-- & --.-- \\
--- w/o sparsity          & --.-- & --.-- \\
+Fixed delay 0\,s          & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Fixed delay 2\,s          & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Fixed delay 4\,s          & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Fixed delay 6\,s          & --.-- $\pm$ --.-- & --.-- & --.-- \\
+Fixed delay 8\,s          & --.-- $\pm$ --.-- & --.-- & --.-- \\
+\midrule
+Per-fold oracle fixed delay & --.-- $\pm$ --.-- & --.-- & ---   \\
+\textbf{Learned DAA}      & --.-- $\pm$ --.-- & ---   & ---   \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+\begin{figure}[!t]
+\centering
+% Regenerate from the fixed-delay and learned-delay runs of Table \ref{tab:delay}.
+% \includegraphics[width=\columnwidth]{figures/darpfusion_fixed_vs_learned.pdf}
+\figslot{\columnwidth}{4.4cm}{fixed delay vs.\ learned DAA,\\ per fold}
+\caption{Balanced accuracy as a function of the fixed delay, with the learned
+DAA shown as a horizontal reference. Points are fold means with the
+between-subject SD; the paired per-fold differences between the learned model
+and the best single fixed delay are shown in the inset. The 5.56~percentage-point
+quantization of per-fold balanced accuracy bounds the resolution of the paired
+differences.}
+\label{fig:fixedvslearned}
+\end{figure}
+
+\begin{table}[!t]
+\centering
+\caption{Within-visit session generalization. The three sessions of Shin~2018
+were recorded consecutively within a single visit of approximately 3.5~hours
+with no re-montaging, so these rotations quantify within-visit temporal drift
+and not across-day session transfer. Each row trains on two sessions and tests
+on the third; $\Delta$BA is relative to the all-session model of
+Table~\ref{tab:main}, in percentage points.}
+\label{tab:session}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccc}
+\toprule
+\textbf{Train} & \textbf{Test} & \textbf{BA (\%)} & \textbf{Macro-F1 (\%)} &
+\textbf{$\Delta$BA} \\
+\midrule
+Sessions 1, 2 & Session 3 & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- \\
+Sessions 1, 3 & Session 2 & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- \\
+Sessions 2, 3 & Session 1 & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- \\
+\midrule
+\multicolumn{2}{l}{Mean over rotations} & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- & --.-- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\centering
+\caption{Robustness to additive white Gaussian noise injected per channel into
+the raw time series at inference only, without retraining, averaged over
+20~noise realizations per fold. Min and max are the lowest and highest
+per-subject balanced accuracy across the 26~folds at that level. $\Delta$BA is
+relative to the clean condition, in percentage points.}
+\label{tab:noise}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Condition} & \textbf{BA (\%)} & \textbf{$\Delta$BA} &
+\textbf{Min (\%)} & \textbf{Max (\%)} \\
+\midrule
+Clean (no injection) & --.-- $\pm$ --.-- & ---   & --.-- & --.-- \\
+SNR 20\,dB           & --.-- $\pm$ --.-- & --.-- & --.-- & --.-- \\
+SNR 10\,dB           & --.-- $\pm$ --.-- & --.-- & --.-- & --.-- \\
+SNR 5\,dB            & --.-- $\pm$ --.-- & --.-- & --.-- & --.-- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\centering
+\caption{Cross-device transfer probe in the shared ROI feature space of
+Section~\ref{sec:roi}. The reference row is a DARP-Fusion instance trained and
+evaluated on Shin~2018 in the ROI space, so that the transfer drop is measured
+against a comparable representation rather than against the native-montage model.
+$n$ is the number of calibration blocks per target subject; these are drawn
+uniformly at random,
+stratified by condition, excluded from that subject's test set, and averaged
+over 20~draws. The second device's specification and cohort size remain to be
+supplied (Section~\ref{sec:roi}).}
+\label{tab:device}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Setting} & \textbf{BA (\%)} & \textbf{Macro-F1 (\%)} \\
+\midrule
+Within Shin~2018, ROI space  & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Zero-shot, $n = 0$           & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Few-shot, $n = 1$            & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Few-shot, $n = 3$            & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+Device-specific upper bound  & --.-- $\pm$ --.-- & --.-- $\pm$ --.-- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+% Regenerate from the retained gates and unit-norm projection vectors of the
+% nested-LOSO refits; do not reuse artwork from any other project directory.
+% \includegraphics[width=\textwidth]{figures/darpfusion_retained_components.pdf}
+\figslot{\textwidth}{5.4cm}{retained rank-1 components: gate magnitudes,
+retention-frequency matrix,\\ and scalp topographies of the EEG and fNIRS
+projection vectors}
+\caption{Retained rank-1 polynomial components. Left: gate magnitude $g_r$ per
+component, ordered by magnitude, with the retention frequency across the
+26~folds and 3~seeds. Right: scalp topographies of the unit-norm projection
+vectors $\mathbf{u}_r$ (EEG, one map per frequency band) and $\mathbf{v}_r$
+(fNIRS, HbO and HbR), for the components retained in a majority of folds. The
+same panel computed on the label-permuted refit is shown beneath as the
+specificity control. Topographies are shown only when the branch-wise variance
+share $\rho_{\text{poly}}$ is non-negligible, per
+Section~\ref{sec:lsrpf}.}
+\label{fig:components}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+% Regenerate from the DAA attention weights of the 26 outer folds.
+% \includegraphics[width=\columnwidth]{figures/darpfusion_delay_profiles.pdf}
+\figslot{\columnwidth}{5.6cm}{delay attention profiles,\\ 26 subjects
+$\times$ 5 candidate delays}
+\caption{Per-subject delay attention profiles. Each row is one held-out
+subject, each column one candidate delay in $\{0,2,4,6,8\}$~s, and the cell
+value is the mean attention weight $\alpha_{i,k}$ over that subject's test
+blocks, averaged over the three seeds; rows sum to one. The two columns inside
+the canonical 4--6~s range are marked, since uniform attention places 40\% of
+its mass there by construction and the per-subject modal delay is tested against
+a binomial null of $p_0 = 0.4$ (Section~\ref{sec:disc-delay}).}
+\label{fig:delayprofiles}
+\end{figure}
 
 \section{Discussion}
+\label{sec:disc}
 
-\subsection{The Value of Explicit Delay Modeling}
-If DAA produces a non-trivial accuracy gain in the ablation study, this would constitute the first empirical demonstration that temporal misalignment is a practically significant source of error in multimodal neuroimaging classification. The magnitude of this gain relative to simpler baseline improvements will contextualize whether delay modeling deserves to become a standard component of EEG--fNIRS fusion pipelines. The physiological plausibility of learned delays provides a second validation axis: if per-subject profiles consistently peak at 4--6~seconds for PFC HbO channels, this would indicate that the model has recovered a known biophysical parameter purely from the classification objective~[11],~[12].
+\subsection{What an Ablation Gain Can and Cannot Establish}
+\label{sec:disc-delay}
+The DAA ablation is not a clean manipulation of temporal alignment, and we do
+not interpret it as one. Removing DAA removes the temporal shift, an additional
+nonlinear scoring pathway, and a convex mixture over five sequence variants
+whose variance-reduction effect is independent of delay. An accuracy gain is
+therefore consistent with a genuine alignment benefit, with added capacity, or
+with ensembling. The ablation alone supports only the weak claim that the
+module improves classification; it does not by itself establish that
+hemodynamic latency is a practically significant error source in EEG--fNIRS
+fusion. The parameter-matched, reverse-delay, shift-permutation and Mayer-band
+controls of Section~\ref{sec:controls} exist precisely to license the stronger
+reading, and it is advanced only if the full model exceeds all four.
+
+The learned delay profiles are likewise evaluated against an explicit null
+rather than by inspection. Because two of the five candidates (4~s and 6~s)
+already fall inside the physiologically expected range, uniform attention
+places 40\% of its mass there by construction; the per-subject modal delay is
+therefore tested against a binomial null of $p_0 = 0.4$ across the 26~subjects,
+and agreement with the canonical peak is claimed only if that test rejects.
+Given that features are pooled into 2-second windows, the attainable delay
+resolution is 2~seconds, so the analysis tests \emph{consistency with}, rather
+than \emph{recovery of}, the canonical latency.
 
 \subsection{Interpretability through Sparse Polynomial Components}
-LSRPF's component-level sparsity addresses the tension between expressiveness and interpretability in applied BCI research. By constraining interactions to a small set of interpretable rank-1 terms, the model retains capacity while enabling post-hoc inspection. If retained components load on frontal $\theta$ and PFC HbO---a biologically plausible coupling given their shared anterior cortical circuits---this would strengthen confidence that the model has learned physiologically meaningful patterns~[40]. Multiple components loading on different bands and regions would suggest distributed multimodal workload signatures.
+\label{sec:disc-interp}
+Interpretability claims of this kind are easy to make and hard to falsify, so
+we state in advance what counts as confirming and what counts as disconfirming
+evidence, and report the outcome against that statement either way. The
+retained components are treated as physiologically informative only if all
+three of the following hold. \emph{Content}: the dominant components place
+their largest EEG projection mass on $\theta$ at frontal midline sites and
+their largest fNIRS mass on PFC HbO channels, exceeding the mass expected from
+a projection vector drawn uniformly over the feature space. \emph{Necessity}:
+zeroing the dominant components at test time degrades balanced accuracy by more
+than the fold-to-fold standard deviation, since a component that can be removed
+without cost is not an explanation of the decision. \emph{Specificity}: the
+same retention pattern does not arise when the model is refitted on
+label-permuted data, and it is stable across folds and seeds, reported as a
+retention-frequency matrix rather than a single exemplar.
 
-\subsection{Limitations and Future Directions}
-Several limitations are acknowledged. The Shin~2018 dataset contains 26~subjects; replication on larger datasets would strengthen generalizability. The discrete candidate delay set approximates a continuous, regionally heterogeneous process; future work could employ neural ODE-based continuous delay functions. The Huichuang validation is small-scale and relies on approximate ROI mapping. Broader directions include extending DARP-Fusion to continuous workload regression, incorporating additional modalities (electrodermal activity, eye tracking)~[3], and evaluating on clinical populations (ADHD, mild cognitive impairment, post-concussion syndrome).
+We regard the claim as disconfirmed if the dominant components load principally
+on low $\gamma$ at temporal or peripheral electrodes, the expected signature of
+residual myogenic artifact; if the retained set is unstable across folds or
+seeds; if the label-permuted refit reproduces a comparable loading structure;
+or if component ablation leaves accuracy intact. In that event we report that
+LSRPF delivers parameter efficiency and component-level sparsity without
+supporting a physiological reading of the retained terms. Distributed loading
+across multiple bands and regions is not by itself evidence for a distributed
+workload signature---it is equally consistent with the gates failing to
+concentrate---and is reported as such unless the necessity and specificity
+criteria are met.
+
+\subsection{Comparison with Published Results and Failure Analysis}
+Because Shin~2018 is an open benchmark, DARP-Fusion is placed against published
+accuracies on the same data, with an explicit statement for each comparison of
+whether it is like-for-like in subject split, class definition, and window
+length, and, where it is not, the direction in which the discrepancy biases the
+comparison. Two comparisons matter most. Against
+STA-Net~\cite{liu2025stanet}, which learns a continuous cross-attention
+alignment on this same dataset, the relevant question is not which attains
+higher accuracy but whether the discrete candidate set costs accuracy relative
+to continuous alignment, and if so how much interpretability is bought with it;
+we report the comparison under our protocol and state explicitly where the two
+evaluation designs differ. Against subject-dependent results such as the
+98.13\% of MBC-ATT~\cite{li2025mbcatt}, no like-for-like comparison is
+possible, and we report the figure only in the leakage analysis
+(Section~\ref{sec:results}) as a published instance of the protocol gap our
+three-level ladder quantifies, never as a competing accuracy.
+
+Per-subject balanced accuracy across the 26~outer folds is examined
+for structure rather than reported only as a mean: we test whether
+low-performing folds are characterized by high component-rejection counts, flat
+or bimodal delay attention profiles, or poor behavioral N-back accuracy, and
+state whether failures are attributable to signal quality, to a subject-specific
+lag outside the candidate grid, or to the workload manipulation not having
+taken effect.
+
+\subsection{If Delay Alignment Does Not Help}
+Should the DAA ablation show no gain beyond the four controls, the conclusion
+we draw is not that neurovascular latency is unimportant but that it is not
+recoverable at this granularity from these features. The informative
+contribution then becomes the negative result itself---that the latency is
+absorbed by 2-second window aggregation and that fusion designs targeting it
+must operate on event-locked rather than window-pooled representations---
+together with the leakage quantification of Section~\ref{sec:results}, which is
+independent of the delay question.
+
+\subsection{Limitations}
+We state the limitations bearing on the central claim before those bearing on
+scope.
+
+\emph{Delay resolution is coarse relative to the effect it targets, and coarser
+than the prior art.} The candidate set $D$ and the 2-second analysis window
+jointly limit delay resolution to $\pm 1$~s against a canonical 4--6~s peak,
+and the grid places 40\% of its mass inside the target range by construction.
+The discrete grid also cannot represent regional heterogeneity in the
+hemodynamic response function. This is a deliberate trade rather than an
+oversight---a five-point grid is what makes the attention profile readable as a
+latency estimate---but it is a real cost, and both STA-Net~\cite{liu2025stanet}
+and BiSTF-Net~\cite{wang2026bistf} align on finer temporal grids than we do. If
+the reported accuracy gap to continuous alignment is large, the correct
+conclusion is that our interpretability is bought too dearly; continuous
+parameterizations that preserve a readable latency estimate are the natural
+next step.
+
+\emph{The learned delay is confounded with systematic amplitude structure.}
+Because block HbO rises across the task period, a candidate that shifts the
+fNIRS window later systematically samples higher-amplitude portions of the
+response. The scoring network may therefore prefer long delays for reasons
+independent of neurovascular coupling. The controls of
+Section~\ref{sec:controls} bound this confound, and no physiological
+interpretation of the delay profiles is offered unless they are passed.
+
+\emph{Task difficulty may be insufficient.} The primary 0-back versus 2-back
+contrast differs not only in working-memory load but in stimulus--response
+mapping, and the behavioral separation reported for the dataset is large.
+Near-ceiling separability would compress the differences between fusion
+strategies and reduce the sensitivity of the ablation, which is why the harder
+2-back versus 3-back contrast is reported alongside it.
+
+\emph{Cohort and instrumentation are narrow.} The 26~subjects were recorded at
+a single site with a single acquisition system, are healthy right-handed adults
+within a narrow age band, and completed all sessions within one visit.
+Optode--scalp coupling, headgear geometry, and age-related changes in
+neurovascular coupling are effectively held constant, so the cross-subject
+generalization demonstrated here is generalization within one acquisition
+regime. This bounds the clinical extensions proposed below, in which both
+cohort and hardware would differ. In particular, the session analysis measures
+within-day drift, not across-day transfer.
+
+\emph{Cross-device validation is preliminary} and depends on an approximate ROI
+correspondence; it is a feasibility probe, not evidence of device transfer, and
+the second device remains to be specified in this manuscript
+(Section~\ref{sec:roi}).
+
+\emph{Reproducibility.} All principal experiments use the public Shin~2018
+dataset~\cite{shin2018}. Preprocessing code, model implementation, exact
+subject-fold assignments, and trained checkpoints are to be released at a
+public repository on publication; the second device's recordings cannot be
+released and the corresponding results are therefore not independently
+reproducible.
+
+Broader future directions include continuous workload regression, additional
+modalities such as electrodermal activity and eye tracking~\cite{liu2017}, and
+evaluation on clinical populations.
 
 \section{Conclusion}
-This paper introduced DARP-Fusion, an architecture that addresses temporal misalignment between EEG and fNIRS through a dedicated delay-aware alignment module and captures cross-modal interactions through a low-rank sparse polynomial fusion layer. The DAA module replaces the physiologically inaccurate assumption of synchronous correspondence with a learned, sample-adaptive temporal registration mechanism. The LSRPF layer extends interpretable polynomial interaction modeling to the multimodal setting. Under a strict nested LOSO protocol on the Shin~2018 public dataset, the method's performance will be systematically characterized through comparisons with single-modal, conventional fusion, and attention-based baselines, as well as through ablation, cross-session, and interpretability analyses. A preliminary cross-device validation will explore the feasibility of transferring learned alignment and interaction patterns across hardware. The work contributes a principled framework for asynchronous multimodal physiological signal fusion that does not sacrifice interpretability for modeling capacity.
+\label{sec:conclusion}
+This paper introduced DARP-Fusion, an architecture for cross-subject
+EEG--fNIRS mental workload recognition that treats the neurovascular coupling
+delay as an explicit, learnable component of the fusion operator rather than as
+an implicit modeling assumption. Two elements distinguish it from prior hybrid
+BCI designs. The delay-aware alignment module replaces fixed synchronous
+pairing with a sample-adaptive weighting over a discrete set of candidate
+hemodynamic lags, so that the temporal offset is estimated from the
+classification objective rather than fixed a priori at zero. The low-rank
+sparse residual polynomial fusion layer expresses cross-modal second-order
+structure as a small number of gated rank-1 bilinear terms applied at each
+aligned time step, extending interpretable interaction modeling from settings
+in which all features share one temporal reference frame to the asynchronous
+multimodal case.
+
+The evaluation design is a contribution in its own right and is fixed in
+advance of the analysis: a nested leave-one-subject-out protocol in which
+held-out subjects are excluded from feature standardization, hyperparameter
+selection, and early stopping; a three-level protocol ladder that separates
+within-block temporal leakage from subject-identity leakage; and four controls
+that separate temporal alignment from added capacity, edge effects, candidate
+ordering, and residual systemic physiology. These comparisons are designed to
+be informative in either direction. Whether explicit delay modeling confers a
+practically meaningful advantage over synchronous fusion remains an open
+empirical question, and a null outcome is reported as such, together with its
+implication that hemodynamic latency is absorbed by window-level aggregation
+under this paradigm. The contribution claimed here is the formulation, the
+architecture, and the protocol; claims about efficacy are deferred to the
+reported results.
 
 \begin{thebibliography}{40}
 
 \bibitem{ayaz2012}
-H.~Ayaz, P.~A.~Shewokis, S.~Bunce, K.~Izzetoglu, B.~Willems, and B.~Onaral, ``Optical brain monitoring for operator training and mental workload assessment,'' \emph{NeuroImage}, vol.~59, no.~1, pp.~36--47, 2012.
+H.~Ayaz, P.~A.~Shewokis, S.~Bunce, K.~Izzetoglu, B.~Willems, and B.~Onaral,
+``Optical brain monitoring for operator training and mental workload
+assessment,'' \emph{NeuroImage}, vol.~59, no.~1, pp.~36--47, 2012.
 
 \bibitem{brouwer2012}
-A.~M.~Brouwer, M.~A.~Hogervorst, J.~B.~F.~van~Erp, T.~Heffelaar, P.~H.~Zimmerman, and R.~Oostenveld, ``Estimating workload using EEG spectral power and ERPs in the n-back task,'' \emph{J.~Neural Eng.}, vol.~9, no.~4, p.~045008, 2012.
+A.-M.~Brouwer, M.~A.~Hogervorst, J.~B.~F.~van~Erp, T.~Heffelaar,
+P.~H.~Zimmerman, and R.~Oostenveld, ``Estimating workload using EEG spectral
+power and ERPs in the n-back task,'' \emph{J.~Neural Eng.}, vol.~9, no.~4,
+p.~045008, 2012.
 
 \bibitem{liu2017}
-Y.~Liu, H.~Ayaz, and P.~A.~Shewokis, ``Multisubject `learning' for mental workload classification using concurrent EEG, fNIRS, and physiological measures,'' \emph{Front.~Hum.~Neurosci.}, vol.~11, p.~389, 2017.
+Y.~Liu, H.~Ayaz, and P.~A.~Shewokis, ``Multisubject `learning' for mental
+workload classification using concurrent EEG, fNIRS, and physiological
+measures,'' \emph{Front.~Hum.~Neurosci.}, vol.~11, p.~389, 2017.
 
 \bibitem{owen2005}
-A.~M.~Owen, K.~M.~McMillan, A.~R.~Laird, and E.~Bullmore, ``N-back working memory paradigm: A meta-analysis of normative functional neuroimaging studies,'' \emph{Hum.~Brain Mapp.}, vol.~25, no.~1, pp.~46--59, 2005.
+A.~M.~Owen, K.~M.~McMillan, A.~R.~Laird, and E.~Bullmore, ``N-back working
+memory paradigm: A meta-analysis of normative functional neuroimaging
+studies,'' \emph{Hum.~Brain Mapp.}, vol.~25, no.~1, pp.~46--59, 2005.
 
 \bibitem{klimesch1999}
-W.~Klimesch, ``EEG alpha and theta oscillations reflect cognitive and memory performance: A review and analysis,'' \emph{Brain Res.~Rev.}, vol.~29, no.~2--3, pp.~169--195, 1999.
+W.~Klimesch, ``EEG alpha and theta oscillations reflect cognitive and memory
+performance: A review and analysis,'' \emph{Brain Res.~Rev.}, vol.~29,
+no.~2--3, pp.~169--195, 1999.
 
-\bibitem{gevensleben2009}
-H.~Gevensleben, B.~Holl, B.~Albrecht, C.~Vogel, D.~Schlamp, O.~Kratz, and H.~Heinrich, ``Distinct EEG effects related to neurofeedback training in children with ADHD,'' \emph{Int.~J.~Psychophysiol.}, vol.~74, no.~2, pp.~149--157, 2009.
-
-\bibitem{lan2018}
-Z.~Lan, O.~Sourina, L.~Wang, R.~Scherer, and G.~R.~M\"{u}ller-Putz, ``Domain adaptation techniques for EEG-based emotion recognition,'' \emph{IEEE Trans.~Cogn.~Dev.~Syst.}, vol.~11, no.~1, pp.~85--94, 2018.
-
-\bibitem{ferrari2012}
-M.~Ferrari and V.~Quaresima, ``A brief review on the history of fNIRS development and fields of application,'' \emph{NeuroImage}, vol.~63, no.~2, pp.~921--935, 2012.
-
-\bibitem{pinti2020}
-P.~Pinti, I.~Tachtsidis, A.~Hamilton, J.~Hirsch, C.~Aichelburg, S.~Gilbert, and P.~W.~Burgess, ``The present and future use of fNIRS for cognitive neuroscience,'' \emph{Ann.~N.~Y.~Acad.~Sci.}, vol.~1464, no.~1, pp.~5--29, 2020.
-
-\bibitem{herff2014}
-C.~Herff, D.~Heger, O.~Fortmann, J.~Hennrich, F.~Putze, and T.~Schultz, ``Mental workload during n-back task---quantified in the prefrontal cortex using fNIRS,'' \emph{Front.~Hum.~Neurosci.}, vol.~7, p.~935, 2014.
-
-\bibitem{buxton2004}
-R.~B.~Buxton, K.~Uluda\u{g}, D.~J.~Dubowitz, and T.~T.~Liu, ``Modeling the hemodynamic response to brain activation,'' \emph{NeuroImage}, vol.~23, pp.~S220--S233, 2004.
-
-\bibitem{cui2011}
-X.~Cui, S.~Bray, D.~M.~Bryant, G.~H.~Glover, and A.~L.~Reiss, ``A quantitative comparison of NIRS and fMRI across multiple cognitive tasks,'' \emph{NeuroImage}, vol.~54, no.~4, pp.~2808--2821, 2011.
-
-\bibitem{sun2021}
-Y.~Sun, H.~Ayaz, and A.~N.~Akansu, ``Multimodal affective state assessment using fNIRS~+~EEG and spontaneous facial expressions,'' \emph{IEEE Sensors J.}, vol.~21, no.~13, pp.~15196--15207, 2021.
-
-\bibitem{ahmadi2020}
-A.~Ahmadi, M.~Bazregarzadeh, and K.~Kazemi, ``A review of EEG and fNIRS studies on mental workload,'' \emph{Biomed.~Signal Process.~Control}, vol.~62, p.~102083, 2020.
-
-\bibitem{kwon2019}
-J.~Kwon and C.~H.~Im, ``Classification of mental workload using EEG and fNIRS with weighted D-S evidence theory,'' \emph{IEEE Trans.~Neural Syst.~Rehabil.~Eng.}, vol.~27, no.~12, pp.~2446--2455, 2019.
-
-\bibitem{zhang2022}
-Y.~Zhang, H.~Zhang, X.~Chen, S.-W.~Lee, and D.~Shen, ``Hybrid high-order functional connectivity networks for mild cognitive impairment identification,'' \emph{IEEE Trans.~Biomed.~Eng.}, vol.~69, no.~9, pp.~2788--2797, 2022.
-
-\bibitem{roy2022}
-S.~Roy, M.~S.~Hossain, and S.~K.~Saha, ``Deep learning for EEG-fNIRS multimodal fusion: a systematic review,'' \emph{IEEE Access}, vol.~10, pp.~78576--78598, 2022.
-
-\bibitem{zhang2018cross}
-Y.~Zhang, H.~Zhang, X.~Chen, M.~Liu, X.~Zhu, and D.~Shen, ``Strength and similarity guided group-level brain functional network construction for MCI diagnosis,'' \emph{Pattern Recognit.}, vol.~88, pp.~421--430, 2018.
-
-\bibitem{gao2019}
-R.~Gao, X.~Li, J.~Li, P.~Zhang, and L.~Zhang, \emph{Multilinear Subspace Learning}. CRC Press, 2019.
-
-\bibitem{yan2023resmtn}
-Y.~Yan, Z.~Li, and W.~Chen, ``ResMTN: Residual multilinear tensor network for interpretable EEG classification,'' \emph{IEEE J.~Biomed.~Health Inform.}, vol.~27, no.~5, pp.~2340--2351, 2023.
-
-\bibitem{yan2024idsrn}
-Y.~Yan, Z.~Li, and W.~Chen, ``IDSRN: Interpretable deep sparse residual network for EEG analysis,'' \emph{IEEE Trans.~Neural Netw.~Learn.~Syst.}, early access, 2024.
-
-\bibitem{yan2024pgn}
-Y.~Yan, Z.~Li, and W.~Chen, ``Polynomial gated networks for interpretable neuroimaging analysis,'' \emph{Med.~Image Anal.}, vol.~92, p.~103063, 2024.
-
-\bibitem{lawhern2018}
-V.~J.~Lawhern, A.~J.~Solon, N.~R.~Waytowich, S.~M.~Gordon, C.~P.~Hung, and B.~J.~Lance, ``EEGNet: A compact convolutional neural network for EEG-based BCI,'' \emph{J.~Neural Eng.}, vol.~15, no.~5, p.~056013, 2018.
-
-\bibitem{ding2022}
-Y.~Ding, N.~Robinson, S.~Zhang, Q.~Zeng, and C.~Guan, ``TSception: Capturing temporal dynamics and spatial asymmetry from EEG,'' \emph{IEEE Trans.~Affect.~Comput.}, vol.~14, no.~3, pp.~2238--2250, 2022.
-
-\bibitem{naseer2015}
-N.~Naseer and K.-S.~Hong, ``fNIRS-based brain-computer interfaces: a review,'' \emph{Front.~Hum.~Neurosci.}, vol.~9, p.~3, 2015.
-
-\bibitem{wang2020}
-F.~Wang, W.~Zhang, Z.~Xu, J.~Ping, and H.~Chu, ``A deep multi-source adaptation network for EEG-based emotion recognition,'' \emph{Biomed.~Signal Process.~Control}, vol.~61, p.~102051, 2020.
-
-\bibitem{ganin2016}
-Y.~Ganin~\emph{et~al.}, ``Domain-adversarial training of neural networks,'' \emph{J.~Mach.~Learn.~Res.}, vol.~17, no.~1, pp.~2096--2030, 2016.
-
-\bibitem{li2022}
-R.~Li, Y.~Wang, and B.~Lu, ``A multi-domain adaptive graph convolutional network for EEG-based emotion recognition,'' in \emph{Proc.~ACM Multimedia}, 2022, pp.~5565--5573.
-
-\bibitem{fishburn2014}
-F.~A.~Fishburn, M.~E.~Norr, A.~V.~Medvedev, and C.~J.~Vaidya, ``Sensitivity of fNIRS to cognitive state and load,'' \emph{Front.~Hum.~Neurosci.}, vol.~8, p.~76, 2014.
-
-\bibitem{saadati2023}
-M.~Saadati, J.~Nelson, and H.~Ayaz, ``Transfer learning for mental workload classification using concurrent fNIRS and EEG,'' \emph{Front.~Hum.~Neurosci.}, vol.~17, p.~1176343, 2023.
-
-\bibitem{kohl2024}
-M.~C.~Kohl, Y.~H\"{o}ller, and S.~Tost, ``Benchmarking EEG and fNIRS mental workload classification,'' \emph{Front.~Neuroergonomics}, vol.~5, p.~1412779, 2024.
-
-\bibitem{scholkmann2014}
-F.~Scholkmann~\emph{et~al.}, ``A review on continuous wave fNIRS and imaging instrumentation and methodology,'' \emph{NeuroImage}, vol.~85, pp.~6--27, 2014.
-
-\bibitem{naseer2015review}
-N.~Naseer and K.-S.~Hong, ``fNIRS-based brain-computer interfaces: a review,'' \emph{Front.~Hum.~Neurosci.}, vol.~9, p.~3, 2015.
-
-\bibitem{afouras2018}
-T.~Afouras~\emph{et~al.}, ``Deep audio-visual speech recognition,'' \emph{IEEE Trans.~Pattern Anal.~Mach.~Intell.}, vol.~44, no.~12, pp.~8717--8727, 2022.
-
-\bibitem{yan2020mtn}
-Y.~Yan, Z.~Li, and W.~Chen, ``MTN: Multilinear tensor network for EEG-based brain state decoding,'' \emph{IEEE Trans.~Neural Syst.~Rehabil.~Eng.}, vol.~28, no.~9, pp.~1983--1993, 2020.
-
-\bibitem{shin2018}
-J.~Shin~\emph{et~al.}, ``Simultaneous acquisition of EEG and NIRS during cognitive tasks for an open access dataset,'' \emph{Sci.~Data}, vol.~5, p.~180003, 2018.
-
-\bibitem{ba2016}
-J.~L.~Ba, J.~R.~Kiros, and G.~E.~Hinton, ``Layer normalization,'' \emph{arXiv:1607.06450}, 2016.
-
-\bibitem{jang2017}
-E.~Jang, S.~Gu, and B.~Poole, ``Categorical reparameterization with Gumbel-Softmax,'' in \emph{Proc.~ICLR}, 2017.
-
-\bibitem{maddison2017}
-C.~J.~Maddison, A.~Mnih, and Y.~W.~Teh, ``The concrete distribution,'' in \emph{Proc.~ICLR}, 2017.
+\bibitem{jensen2002}
+O.~Jensen and C.~D.~Tesche, ``Frontal theta activity in humans increases with
+memory load in a working memory task,'' \emph{Eur.~J.~Neurosci.}, vol.~15,
+no.~8, pp.~1395--1399, 2002.
 
 \bibitem{cavanagh2014}
-J.~F.~Cavanagh and M.~J.~Frank, ``Frontal theta as a mechanism for cognitive control,'' \emph{Trends Cogn.~Sci.}, vol.~18, no.~8, pp.~414--421, 2014.
+J.~F.~Cavanagh and M.~J.~Frank, ``Frontal theta as a mechanism for cognitive
+control,'' \emph{Trends Cogn.~Sci.}, vol.~18, no.~8, pp.~414--421, 2014.
+
+\bibitem{lan2019}
+Z.~Lan, O.~Sourina, L.~Wang, R.~Scherer, and G.~R.~M\"{u}ller-Putz, ``Domain
+adaptation techniques for EEG-based emotion recognition: A comparative study on
+two public datasets,'' \emph{IEEE Trans.~Cogn.~Dev.~Syst.}, vol.~11, no.~1,
+pp.~85--94, 2019.
+
+\bibitem{ferrari2012}
+M.~Ferrari and V.~Quaresima, ``A brief review on the history of human
+functional near-infrared spectroscopy (fNIRS) development and fields of
+application,'' \emph{NeuroImage}, vol.~63, no.~2, pp.~921--935, 2012.
+
+\bibitem{pinti2020}
+P.~Pinti, I.~Tachtsidis, A.~Hamilton, J.~Hirsch, C.~Aichelburg, S.~Gilbert, and
+P.~W.~Burgess, ``The present and future use of functional near-infrared
+spectroscopy (fNIRS) for cognitive neuroscience,''
+\emph{Ann.~N.~Y.~Acad.~Sci.}, vol.~1464, no.~1, pp.~5--29, 2020.
+
+\bibitem{herff2014}
+C.~Herff, D.~Heger, O.~Fortmann, J.~Hennrich, F.~Putze, and T.~Schultz,
+``Mental workload during n-back task---quantified in the prefrontal cortex
+using fNIRS,'' \emph{Front.~Hum.~Neurosci.}, vol.~7, p.~935, 2014.
+
+\bibitem{fishburn2014}
+F.~A.~Fishburn, M.~E.~Norr, A.~V.~Medvedev, and C.~J.~Vaidya, ``Sensitivity of
+fNIRS to cognitive state and load,'' \emph{Front.~Hum.~Neurosci.}, vol.~8,
+p.~76, 2014.
+
+\bibitem{buxton2004}
+R.~B.~Buxton, K.~Uluda\u{g}, D.~J.~Dubowitz, and T.~T.~Liu, ``Modeling the
+hemodynamic response to brain activation,'' \emph{NeuroImage}, vol.~23,
+suppl.~1, pp.~S220--S233, 2004.
+
+\bibitem{cui2011}
+X.~Cui, S.~Bray, D.~M.~Bryant, G.~H.~Glover, and A.~L.~Reiss, ``A quantitative
+comparison of NIRS and fMRI across multiple cognitive tasks,''
+\emph{NeuroImage}, vol.~54, no.~4, pp.~2808--2821, 2011.
+
+\bibitem{scholkmann2014}
+F.~Scholkmann, S.~Kleiser, A.~J.~Metz, R.~Zimmermann, J.~Mata~Pavia, U.~Wolf,
+and M.~Wolf, ``A review on continuous wave functional near-infrared
+spectroscopy and imaging instrumentation and methodology,''
+\emph{NeuroImage}, vol.~85, pp.~6--27, 2014.
+
+\bibitem{scholkmann2013}
+F.~Scholkmann and M.~Wolf, ``General equation for the differential pathlength
+factor of the frontal human head depending on wavelength and age,''
+\emph{J.~Biomed.~Opt.}, vol.~18, no.~10, p.~105004, 2013.
+
+\bibitem{fishburn2019}
+F.~A.~Fishburn, R.~S.~Ludlum, C.~J.~Vaidya, and A.~V.~Medvedev, ``Temporal
+derivative distribution repair (TDDR): A motion correction method for fNIRS,''
+\emph{NeuroImage}, vol.~184, pp.~171--179, 2019.
+
+\bibitem{piontonachini2019}
+L.~Pion-Tonachini, K.~Kreutz-Delgado, and S.~Makeig, ``ICLabel: An automated
+electroencephalographic independent component classifier, dataset, and
+website,'' \emph{NeuroImage}, vol.~198, pp.~181--197, 2019.
+
+\bibitem{sun2020}
+Y.~Sun, H.~Ayaz, and A.~N.~Akansu, ``Multimodal affective state assessment
+using fNIRS~+~EEG and spontaneous facial expression,'' \emph{Brain Sci.},
+vol.~10, no.~2, p.~85, 2020.
+
+\bibitem{saadati2020}
+M.~Saadati, J.~Nelson, and H.~Ayaz, ``Convolutional neural network for hybrid
+fNIRS-EEG mental workload classification,'' in \emph{Advances in
+Neuroergonomics and Cognitive Engineering}, Cham, Switzerland: Springer, 2020,
+pp.~221--232.
+
+\bibitem{kwon2021}
+J.~Kwon and C.-H.~Im, ``Subject-independent functional near-infrared
+spectroscopy-based brain--computer interfaces based on convolutional neural
+networks,'' \emph{Front.~Hum.~Neurosci.}, vol.~15, p.~646915, 2021.
+
+\bibitem{benerradi2023}
+J.~Benerradi, J.~Clos, A.~Landowska, M.~F.~Valstar, and M.~L.~Wilson,
+``Benchmarking framework for machine learning classification from fNIRS data,''
+\emph{Front.~Neuroergonomics}, vol.~4, p.~994969, 2023.
+
+\bibitem{hong2017}
+K.-S.~Hong and M.~J.~Khan, ``Hybrid brain--computer interface techniques for
+improved classification accuracy and increased number of commands: A review,''
+\emph{Front.~Neurorobot.}, vol.~11, p.~35, 2017.
+
+\bibitem{khan2018}
+M.~J.~Khan, U.~Ghafoor, and K.-S.~Hong, ``Early detection of hemodynamic
+responses using EEG: A hybrid EEG-fNIRS study,''
+\emph{Front.~Hum.~Neurosci.}, vol.~12, p.~479, 2018.
+
+\bibitem{li2017}
+R.~Li, T.~Potter, W.~Huang, and Y.~Zhang, ``Enhancing performance of a hybrid
+EEG-fNIRS system using channel selection and early temporal features,''
+\emph{Front.~Hum.~Neurosci.}, vol.~11, p.~462, 2017.
+
+\bibitem{liu2025stanet}
+M.~Liu, B.~Yang, L.~Meng, Y.~Zhang, S.~Gao, P.~Zan, and X.~Xia, ``STA-Net:
+Spatial--temporal alignment network for hybrid EEG-fNIRS decoding,''
+\emph{Inf.~Fusion}, vol.~119, p.~103023, 2025.
+
+\bibitem{wang2026bistf}
+Z.~Wang, G.~Huang, Z.~Chen, X.~Liu, Y.~Liu, and K.-S.~Hong, ``Decoupled
+bidirectional spatio-temporal fusion network for hybrid EEG-fNIRS cognitive
+task classification,'' \emph{Brain Sci.}, vol.~16, no.~2, p.~241, 2026.
+
+\bibitem{li2025mbcatt}
+Y.~Li, L.~Zhu, A.~Huang, J.~Zhang, and P.~Yuan, ``Multimodal MBC-ATT:
+Cross-modality attentional fusion of EEG-fNIRS for cognitive state decoding,''
+\emph{Front.~Hum.~Neurosci.}, vol.~19, p.~1660532, 2025.
+
+\bibitem{naseer2015}
+N.~Naseer and K.-S.~Hong, ``fNIRS-based brain-computer interfaces: A review,''
+\emph{Front.~Hum.~Neurosci.}, vol.~9, p.~3, 2015.
+
+\bibitem{lawhern2018}
+V.~J.~Lawhern, A.~J.~Solon, N.~R.~Waytowich, S.~M.~Gordon, C.~P.~Hung, and
+B.~J.~Lance, ``EEGNet: A compact convolutional neural network for EEG-based
+brain--computer interfaces,'' \emph{J.~Neural Eng.}, vol.~15, no.~5, p.~056013,
+2018.
+
+\bibitem{ding2023}
+Y.~Ding, N.~Robinson, S.~Zhang, Q.~Zeng, and C.~Guan, ``TSception: Capturing
+temporal dynamics and spatial asymmetry from EEG for emotion recognition,''
+\emph{IEEE Trans.~Affect.~Comput.}, vol.~14, no.~3, pp.~2238--2250, 2023.
+
+\bibitem{wang2021}
+F.~Wang, W.~Zhang, Z.~Xu, J.~Ping, and H.~Chu, ``A deep multi-source adaptation
+transfer network for cross-subject electroencephalogram emotion recognition,''
+\emph{Neural Comput.~Appl.}, vol.~33, no.~15, pp.~9061--9073, 2021.
+
+\bibitem{ganin2016}
+Y.~Ganin, E.~Ustinova, H.~Ajakan, P.~Germain, H.~Larochelle, F.~Laviolette,
+M.~Marchand, and V.~Lempitsky, ``Domain-adversarial training of neural
+networks,'' \emph{J.~Mach.~Learn.~Res.}, vol.~17, no.~59, pp.~1--35, 2016.
+
+\bibitem{li2021}
+R.~Li, Y.~Wang, and B.-L.~Lu, ``A multi-domain adaptive graph convolutional
+network for EEG-based emotion recognition,'' in \emph{Proc.~29th ACM
+Int.~Conf.~Multimedia (MM)}, 2021, pp.~5565--5573.
+
+\bibitem{afouras2022}
+T.~Afouras, J.~S.~Chung, A.~Senior, O.~Vinyals, and A.~Zisserman, ``Deep
+audio-visual speech recognition,'' \emph{IEEE Trans.~Pattern
+Anal.~Mach.~Intell.}, vol.~44, no.~12, pp.~8717--8727, 2022.
+
+\bibitem{lu2013}
+H.~Lu, K.~N.~Plataniotis, and A.~N.~Venetsanopoulos, \emph{Multilinear Subspace
+Learning: Dimensionality Reduction of Multidimensional Data}. Boca Raton, FL,
+USA: Chapman \& Hall/CRC Press, 2013.
+
+\bibitem{rendle2010}
+S.~Rendle, ``Factorization machines,'' in \emph{Proc.~IEEE
+Int.~Conf.~Data Mining (ICDM)}, 2010, pp.~995--1000.
+
+\bibitem{chrysos2020}
+G.~G.~Chrysos, S.~Moschoglou, G.~Bouritsas, Y.~Panagakis, J.~Deng, and
+S.~Zafeiriou, ``$\Pi$-nets: Deep polynomial neural networks,'' in
+\emph{Proc.~IEEE/CVF Conf.~Comput.~Vis.~Pattern Recognit.~(CVPR)}, 2020,
+pp.~7323--7333.
+
+\bibitem{zadeh2017}
+A.~Zadeh, M.~Chen, S.~Poria, E.~Cambria, and L.-P.~Morency, ``Tensor fusion
+network for multimodal sentiment analysis,'' in \emph{Proc.~Conf.~Empirical
+Methods Natural Lang.~Process.~(EMNLP)}, 2017, pp.~1103--1114.
+
+\bibitem{liu2018lmf}
+Z.~Liu, Y.~Shen, V.~B.~Lakshminarasimhan, P.~P.~Liang, A.~Zadeh, and
+L.-P.~Morency, ``Efficient low-rank multimodal fusion with modality-specific
+factors,'' in \emph{Proc.~56th Annu.~Meeting Assoc.~Comput.~Linguistics (ACL)},
+2018, pp.~2247--2256.
+
+\bibitem{yu2017mfb}
+Z.~Yu, J.~Yu, J.~Fan, and D.~Tao, ``Multi-modal factorized bilinear pooling
+with co-attention learning for visual question answering,'' in
+\emph{Proc.~IEEE Int.~Conf.~Comput.~Vis.~(ICCV)}, 2017, pp.~1821--1830.
+
+\bibitem{benyounes2017}
+H.~Ben-Younes, R.~Cad\`{e}ne, M.~Cord, and N.~Thome, ``MUTAN: Multimodal Tucker
+fusion for visual question answering,'' in \emph{Proc.~IEEE
+Int.~Conf.~Comput.~Vis.~(ICCV)}, 2017, pp.~2612--2620.
+
+\bibitem{shin2018}
+J.~Shin, A.~von~L\"{u}hmann, D.-W.~Kim, J.~Mehnert, H.-J.~Hwang, and
+K.-R.~M\"{u}ller, ``Simultaneous acquisition of EEG and NIRS during cognitive
+tasks for an open access dataset,'' \emph{Sci.~Data}, vol.~5, p.~180003, 2018.
+
+\bibitem{ba2016}
+J.~L.~Ba, J.~R.~Kiros, and G.~E.~Hinton, ``Layer normalization,'' 2016,
+arXiv:1607.06450.
+
+\bibitem{jang2017}
+E.~Jang, S.~Gu, and B.~Poole, ``Categorical reparameterization with
+Gumbel-Softmax,'' in \emph{Proc.~Int.~Conf.~Learn.~Represent.~(ICLR)}, 2017.
+
+\bibitem{maddison2017}
+C.~J.~Maddison, A.~Mnih, and Y.~W.~Teh, ``The concrete distribution: A
+continuous relaxation of discrete random variables,'' in
+\emph{Proc.~Int.~Conf.~Learn.~Represent.~(ICLR)}, 2017.
+
+\bibitem{louizos2018}
+C.~Louizos, M.~Welling, and D.~P.~Kingma, ``Learning sparse neural networks
+through $L_0$ regularization,'' in
+\emph{Proc.~Int.~Conf.~Learn.~Represent.~(ICLR)}, 2018.
+
+\bibitem{demsar2006}
+J.~Dem\v{s}ar, ``Statistical comparisons of classifiers over multiple data
+sets,'' \emph{J.~Mach.~Learn.~Res.}, vol.~7, pp.~1--30, 2006.
+
+\bibitem{dietterich1998}
+T.~G.~Dietterich, ``Approximate statistical tests for comparing supervised
+classification learning algorithms,'' \emph{Neural Comput.}, vol.~10, no.~7,
+pp.~1895--1923, 1998.
+
+\bibitem{nadeau2003}
+C.~Nadeau and Y.~Bengio, ``Inference for the generalization error,''
+\emph{Mach.~Learn.}, vol.~52, no.~3, pp.~239--281, 2003.
 
 \end{thebibliography}
 

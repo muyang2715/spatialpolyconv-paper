@@ -1,0 +1,79 @@
+% =====================================================================
+%  paper/PREAMBLE.tex  ——  RibNex-MI 论文 preamble 建议稿（Agent A 提供）
+%
+%  用法：主 agent 在 paper/main.tex 里
+%      \input{PREAMBLE}
+%      \begin{document}
+%      \input{part_A_intro_method}
+%      \input{part_B_experiments_discussion}
+%      \end{document}
+%
+%  风格参照同仓库 ../SpatialPolyConv/main_revision_v3.tex：
+%  10pt / 双栏 / A4 / ctex 中文 / 行内 thebibliography（不用 .bib）。
+% =====================================================================
+\documentclass[10pt,twocolumn,a4paper]{article}
+
+% ---------- 中文 ----------
+\usepackage[UTF8,fontset=mac]{ctex}
+
+% ---------- 数学 ----------
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{bm}
+
+% ---------- 图表 ----------
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+% 注：multirow / makecell / threeparttable 已由主 agent 用 tlmgr 安装到本机
+% TeX Live 2026basic，可直接使用。若 Agent B 的表格需要跨行表头、单元格内换行或
+% 表注，请在下面按需取消注释（本 preamble 默认不加载，以保持最小依赖）：
+% \usepackage{multirow}
+% \usepackage{makecell}
+% \usepackage{threeparttable}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\graphicspath{{figures/}}
+
+% ---------- 引用与链接 ----------
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\urlstyle{same}
+
+% ---------- 版式 ----------
+\usepackage{geometry}
+\geometry{margin=1.8cm,columnsep=0.6cm}
+\linespread{0.98}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\abovedisplayskip}{3pt}
+\setlength{\belowdisplayskip}{3pt}
+\setlength{\abovedisplayshortskip}{2pt}
+\setlength{\belowdisplayshortskip}{2pt}
+
+% =====================================================================
+%  全篇通用数学宏（Agent A / Agent B 共用，请勿重复定义）
+% =====================================================================
+\newcommand{\Rbb}{\mathbb{R}}                 % 实数域
+\newcommand{\SPD}[1]{\mathcal{S}_{++}^{#1}}   % N x N 对称正定锥
+\newcommand{\Sym}[1]{\mathcal{S}^{#1}}        % N x N 对称矩阵空间
+\newcommand{\Bspace}{\mathcal{B}}             % 底空间 (base space)
+\newcommand{\Etotal}{\mathcal{E}}             % 全空间 (total space)
+\newcommand{\Fib}{\mathcal{F}}                % 纤维 (fiber)
+\newcommand{\Tr}{\operatorname{tr}}
+\DeclareMathOperator{\Concat}{Concat}
+\DeclareMathOperator{\Broadcast}{Broadcast}
+\DeclareMathOperator{\Diag}{Diag}
+\DeclareMathOperator{\Pool}{Pool}
+\DeclareMathOperator{\Softmax}{Softmax}
+\DeclareMathOperator{\Logm}{Logm}             % 矩阵对数
+\DeclareMathOperator{\Expm}{Expm}             % 矩阵指数
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\newcommand{\relu}{\mathrm{ReLU}}
+\newcommand{\hinge}[1]{\left[#1\right]_{+}}
+
+% 符号约定备注（写作时请遵守，避免与张量形状记号冲突）：
+%   标量斜体 S  = 纤维序列长度 S = N_b * N_w
+%   粗体 \bm{S} = Nexus 空间关系矩阵
+%   两者在 §3 符号表中已显式区分。
